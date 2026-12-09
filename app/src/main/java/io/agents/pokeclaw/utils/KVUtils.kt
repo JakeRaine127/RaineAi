@@ -185,6 +185,11 @@ object KVUtils {
     fun setLlmModelName(value: String) = putString(KEY_LLM_MODEL_NAME, value)
     fun getLlmProvider(): String = getString(KEY_LLM_PROVIDER, "OPENAI")
     fun setLlmProvider(value: String) = putString(KEY_LLM_PROVIDER, value)
+    fun getInferenceBackend(): String = getString("raine_inference_backend", "AUTO")
+    fun setInferenceBackend(value: String) = putString("raine_inference_backend", value)
+    fun gpuUnavailable(): Boolean = getString("raine_gpu_unavailable", "") == android.os.Build.FINGERPRINT
+    fun markGpuUnavailable() = putString("raine_gpu_unavailable", android.os.Build.FINGERPRINT)
+    fun clearGpuUnavailable() = putString("raine_gpu_unavailable", "")
     fun getLocalModelPath(): String = getString(KEY_LOCAL_MODEL_PATH, "")
     fun setLocalModelPath(value: String) = putString(KEY_LOCAL_MODEL_PATH, value)
 

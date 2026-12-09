@@ -52,12 +52,15 @@ class LocalLlmClient(private val config: AgentConfig) : LlmClient {
         val modelPath = config.baseUrl
         val context = ClawApplication.instance
         // If GPU previously failed during inference, force CPU
-        val backend = if (gpuFailed) com.google.ai.edge.litertlm.Backend.CPU() else com.google.ai.edge.litertlm.Backend.GPU()
+        val backend = if (gpuFailed) com.google.ai.edge.litertlm.Backend.CPU() else EngineHolder.preferredBackend()
 
         try {
             val shared = EngineHolder.getOrCreate(modelPath, context.cacheDir.path, backend)
             if (engine !== shared) {
                 XLog.i(TAG, "ensureEngine: obtained shared engine for $modelPath (${backend.javaClass.simpleName})")
+                conversation = null
+                processedMessageCount = 0
+                sendCount = 0
                 engine = shared
             }
         } catch (e: Exception) {
@@ -73,6 +76,9 @@ class LocalLlmClient(private val config: AgentConfig) : LlmClient {
     private fun fallbackToCpu() {
         XLog.w(TAG, "fallbackToCpu: GPU inference failed, switching to CPU")
         gpuFailed = true
+        EngineHolder.rememberGpuFailure()
+        processedMessageCount = 0
+        sendCount = 0
         try { conversation?.close() } catch (_: Exception) {}
         conversation = null
         EngineHolder.close()
@@ -143,7 +149,7 @@ class LocalLlmClient(private val config: AgentConfig) : LlmClient {
             chatInternal(messages, toolSpecs)
         } catch (e: Exception) {
             // GPU inference failure (OpenCL not found) — fallback to CPU and retry once
-            if (!gpuFailed && e.message?.contains("OpenCL") == true) {
+            if (!gpuFailed && EngineHolder.preferredBackend() is Backend.GPU && EngineHolder.isGpuFailure(e)) {
                 XLog.w(TAG, "chat: GPU inference failed, retrying with CPU: ${e.message}")
                 fallbackToCpu()
                 chatInternal(messages, toolSpecs)

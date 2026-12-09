@@ -239,7 +239,7 @@ class ComposeChatActivity : ComponentActivity() {
 
         // Reload model if changed, or reconnect if needed
         val currentModelPath = KVUtils.getLocalModelPath()
-        if (currentModelPath.isNotEmpty() && currentModelPath != loadedModelPath) {
+        if (currentModelPath.isNotEmpty() && (currentModelPath != loadedModelPath || (engine != null && EngineHolder.backendLabel() != EngineHolder.preferredBackend().javaClass.simpleName))) {
             loadModelIfReady()
         } else if (!isModelReady && engine != null && currentModelPath.isNotEmpty()) {
             executor.submit {
@@ -338,7 +338,7 @@ class ComposeChatActivity : ComponentActivity() {
 
         // If model changed OR engine not ready, close conversation and let EngineHolder
         // swap the engine on next getOrCreate() call.
-        if (modelPath.isNotEmpty() && engine != null && modelPath != loadedModelPath) {
+        if (modelPath.isNotEmpty() && engine != null && (modelPath != loadedModelPath || EngineHolder.backendLabel() != EngineHolder.preferredBackend().javaClass.simpleName)) {
             XLog.d(TAG, "loadModelIfReady: model changed ($loadedModelPath -> $modelPath), closing conversation")
             val oldConv = conversation
             engine = null
@@ -407,17 +407,26 @@ class ComposeChatActivity : ComponentActivity() {
     }
 
     private fun loadModel(modelPath: String) {
+        val backend = EngineHolder.preferredBackend()
         try {
-            // Try GPU first for better performance
-            loadModelWithBackend(modelPath, Backend.GPU())
-        } catch (gpuError: Exception) {
-            XLog.w(TAG, "GPU load failed: ${gpuError.message}, falling back to CPU")
+            loadModelWithBackend(modelPath, backend)
+        } catch (first: Exception) {
             try {
-                engine?.close()
+                if (backend !is Backend.GPU) throw first
+                XLog.w(TAG, "GPU load failed: ${first.message}, falling back to CPU")
+                EngineHolder.rememberGpuFailure()
+                try { conversation?.close() } catch (_: Exception) {}
+                conversation = null
+                EngineHolder.close()
                 engine = null
                 loadModelWithBackend(modelPath, Backend.CPU())
-            } catch (cpuError: Exception) {
-                throw cpuError
+            } catch (error: Exception) {
+                isModelReady = false
+                runOnUiThread {
+                    _modelStatus.value = "Error: ${error.message}"
+                    addSystem("Failed: ${error.message}")
+                    setButtonsEnabled(false)
+                }
             }
         }
     }
@@ -466,10 +475,7 @@ class ComposeChatActivity : ComponentActivity() {
             }
         } catch (e: Exception) {
             XLog.e(TAG, "Model load failed", e)
-            runOnUiThread {
-                _modelStatus.value = "Error: ${e.message}"
-                addSystem("Failed: ${e.message}")
-            }
+            throw e
         }
     }
 
@@ -503,7 +509,18 @@ class ComposeChatActivity : ComponentActivity() {
                     }
                 } else {
                     // Local chat: use LiteRT conversation
-                    val response = conversation!!.sendMessage(text)
+                    val response = try {
+                        conversation!!.sendMessage(text)
+                    } catch (error: Exception) {
+                        if (EngineHolder.backendLabel() != "GPU" || !EngineHolder.isGpuFailure(error)) throw error
+                        EngineHolder.rememberGpuFailure()
+                        try { conversation?.close() } catch (_: Exception) {}
+                        conversation = null
+                        EngineHolder.close()
+                        engine = null
+                        loadModelWithBackend(KVUtils.getLocalModelPath(), Backend.CPU())
+                        conversation!!.sendMessage(text)
+                    }
                     val responseText = response?.toString() ?: "(no response)"
                     val inputTokensEst = text.length / 4 + 1
                     val outputTokensEst = responseText.length / 4 + 1

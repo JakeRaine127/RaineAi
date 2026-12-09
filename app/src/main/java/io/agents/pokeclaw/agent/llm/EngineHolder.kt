@@ -4,6 +4,7 @@
 package io.agents.pokeclaw.agent.llm
 
 import io.agents.pokeclaw.utils.XLog
+import io.agents.pokeclaw.utils.KVUtils
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
@@ -25,6 +26,15 @@ object EngineHolder {
 
     private var engine: Engine? = null
     private var currentModelPath: String? = null
+    private var currentBackend = ""
+    fun preferredBackend(): Backend = if (KVUtils.getInferenceBackend() == "CPU" || KVUtils.gpuUnavailable()) Backend.CPU() else Backend.GPU()
+    @Synchronized fun backendLabel(): String = currentBackend
+    fun isGpuFailure(error: Throwable): Boolean = generateSequence(error) { it.cause }.take(8).any {
+        val message = it.message.orEmpty().lowercase()
+        listOf("opencl", "gpu", "clgetplatform", "clgetdevice", "libcl", "delegate").any { token -> message.contains(token) }
+    }
+    fun rememberGpuFailure() { KVUtils.markGpuUnavailable() }
+
 
     /**
      * Return the existing Engine if the model path matches, otherwise close the
@@ -38,7 +48,7 @@ object EngineHolder {
     @JvmOverloads
     fun getOrCreate(modelPath: String, cacheDir: String, backend: Backend = Backend.CPU()): Engine {
         val existing = engine
-        if (existing != null && currentModelPath == modelPath) {
+        if (existing != null && currentModelPath == modelPath && currentBackend == (if (backend is Backend.CPU) "CPU" else "GPU")) {
             XLog.d(TAG, "getOrCreate: reusing engine for $modelPath")
             return existing
         }
@@ -63,9 +73,11 @@ object EngineHolder {
                 maxNumTokens = 8192,
                 cacheDir = cacheDir
             )
-            val newEngine = Engine(engineConfig).also { it.initialize() }
+            val newEngine = Engine(engineConfig)
+            try { newEngine.initialize() } catch (e: Exception) { try { newEngine.close() } catch (_: Exception) {}; throw e }
             engine = newEngine
             currentModelPath = modelPath
+            currentBackend = if (backend is Backend.CPU) "CPU" else "GPU"
             XLog.i(TAG, "getOrCreate: engine ready for $modelPath")
             newEngine
         } catch (e: Exception) {
@@ -89,6 +101,7 @@ object EngineHolder {
         }
         engine = null
         currentModelPath = null
+        currentBackend = ""
         XLog.i(TAG, "close: done")
     }
 

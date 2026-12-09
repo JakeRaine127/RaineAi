@@ -97,6 +97,41 @@ class LlmConfigActivity : BaseActivity() {
             activeModelStatus.setTextColor(Color.parseColor("#8b949e"))
         }
 
+        // Persisted inference preference; changes apply on return to chat.
+        val backendLabel = TextView(this).apply {
+            text = "Inference backend"
+            textSize = 14f
+            setTextColor(tc.aiText)
+            setPadding(dp(4), dp(8), dp(4), dp(4))
+        }
+        modelList.addView(backendLabel)
+        val backendChoice = RadioGroup(this).apply {
+            orientation = RadioGroup.HORIZONTAL
+        }
+        val auto = RadioButton(this).apply { id = View.generateViewId(); text = "Auto"; setTextColor(tc.aiText) }
+        val cpu = RadioButton(this).apply { id = View.generateViewId(); text = "CPU"; setTextColor(tc.aiText) }
+        val gpu = RadioButton(this).apply { id = View.generateViewId(); text = "Retry GPU"; setTextColor(tc.aiText) }
+        backendChoice.addView(auto)
+        backendChoice.addView(cpu)
+        backendChoice.addView(gpu)
+        backendChoice.check(if (KVUtils.getInferenceBackend() == "CPU") cpu.id else auto.id)
+        modelList.addView(backendChoice)
+        val backendHint = TextView(this).apply {
+            text = if (KVUtils.gpuUnavailable()) "GPU unavailable; CPU fallback saved." else "Auto tries GPU, then CPU on failure."
+            setTextColor(tc.aiText)
+            textSize = 12f
+            setPadding(dp(4), dp(4), dp(4), dp(12))
+        }
+        modelList.addView(backendHint)
+        backendChoice.setOnCheckedChangeListener { _, checked ->
+            if (checked == cpu.id) KVUtils.setInferenceBackend("CPU")
+            else {
+                KVUtils.setInferenceBackend("AUTO")
+                if (checked == gpu.id) KVUtils.clearGpuUnavailable()
+            }
+            backendHint.text = if (checked == cpu.id) "CPU selected." else if (KVUtils.gpuUnavailable()) "GPU unavailable; CPU fallback saved." else "Auto tries GPU, then CPU on failure."
+        }
+
         // Build model list
         models.forEach { model ->
             val downloaded = LocalModelManager.isModelDownloaded(this, model)
