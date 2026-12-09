@@ -34,10 +34,31 @@ jobs:
           key: gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
           restore-keys: gradle-
 
+      - name: Prepare persistent signing key
+        if: github.event_name != 'pull_request'
+        env:
+          RAIN_KEYSTORE_BASE64: ${{ secrets.RAIN_KEYSTORE_BASE64 }}
+          RAIN_KEYSTORE_PASSWORD: ${{ secrets.RAIN_KEYSTORE_PASSWORD }}
+          RAIN_KEY_ALIAS: ${{ secrets.RAIN_KEY_ALIAS }}
+          RAIN_KEY_PASSWORD: ${{ secrets.RAIN_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$RAIN_KEYSTORE_BASE64" ] || [ -z "$RAIN_KEYSTORE_PASSWORD" ] || [ -z "$RAIN_KEY_ALIAS" ] || [ -z "$RAIN_KEY_PASSWORD" ]; then
+            echo "::error::Shared Rain signing secrets missing. Configure all four RAIN_KEYSTORE secrets."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$RAIN_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/rain.jks"
+          keytool -list -keystore "$RUNNER_TEMP/rain.jks" -storepass:env RAIN_KEYSTORE_PASSWORD -alias "$RAIN_KEY_ALIAS" >/dev/null
+          echo "RAIN_KEYSTORE_PATH=$RUNNER_TEMP/rain.jks" >> "$GITHUB_ENV"
+          echo "RAIN_KEYSTORE_PASSWORD=$RAIN_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "RAIN_KEY_ALIAS=$RAIN_KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "RAIN_KEY_PASSWORD=$RAIN_KEY_PASSWORD" >> "$GITHUB_ENV"
       - name: Build debug APK
         run: ./gradlew assembleDebug
 
       - name: Upload APK
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: debug-apk

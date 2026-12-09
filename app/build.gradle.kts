@@ -21,6 +21,15 @@ android {
     }
 
     signingConfigs {
+        getByName("debug") {
+            val path = System.getenv("RAIN_KEYSTORE_PATH")
+            if (!path.isNullOrBlank()) {
+                storeFile = file(path)
+                storePassword = System.getenv("RAIN_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("RAIN_KEY_ALIAS")
+                keyPassword = System.getenv("RAIN_KEY_PASSWORD")
+            }
+        }
         create("release") {
             val props = Properties().apply {
                 rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
