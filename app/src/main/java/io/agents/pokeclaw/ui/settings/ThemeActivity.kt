@@ -31,8 +31,8 @@ class ThemeActivity : BaseActivity() {
 
     // Only expose ember (brand color). Other themes kept in ThemeManager for future use.
     private val themes = listOf(
-        ThemeConfig("ember_dark", "Dark", true, Color.parseColor("#141010"), Color.parseColor("#D45A30"), Color.parseColor("#352A25"), Color.parseColor("#C0542E"), Color.parseColor("#2E2623"), Color.parseColor("#E8845A")),
-        ThemeConfig("ember_light", "Light", false, Color.parseColor("#F0E8E0"), Color.parseColor("#C0542E"), Color.parseColor("#E6D8CA"), Color.parseColor("#C0542E"), Color.parseColor("#D0C4B8"), Color.parseColor("#C0542E")),
+        ThemeConfig("ember_dark", "Rain Dark", true, Color.parseColor("#113537"), Color.parseColor("#FFFD77"), Color.parseColor("#234A47"), Color.parseColor("#113537"), Color.parseColor("#080F10"), Color.parseColor("#FFFD77")),
+        ThemeConfig("ember_light", "Rain Light", false, Color.parseColor("#F7F5ED"), Color.parseColor("#FFFD77"), Color.parseColor("#FFFFFF"), Color.parseColor("#113537"), Color.parseColor("#080F10"), Color.parseColor("#113537")),
     )
 
     private var selectedThemeId = "ember_dark"

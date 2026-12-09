@@ -30,13 +30,13 @@ object ThemeManager {
 
     private val themes = mapOf(
         "ember_dark" to ChatColors(
-            bg = Color.parseColor("#151211"), toolbarBg = Color.parseColor("#1F1A18"),
-            userBubble = Color.parseColor("#D45A30"), userText = Color.parseColor("#FEF2ED"),
-            aiBubble = Color.parseColor("#342C28"), aiBubbleBorder = Color.parseColor("#3D332C"),
-            aiText = Color.parseColor("#E0D5CC"), avatarBg = Color.parseColor("#C0542E"),
-            inputBorder = Color.parseColor("#332B27"), sendColor = Color.parseColor("#E8845A"),
-            toolOk = Color.parseColor("#E8845A"), toolDefault = Color.parseColor("#7A6E64"),
-            divider = Color.parseColor("#2A2220")
+            bg = Color.parseColor("#113537"), toolbarBg = Color.parseColor("#0D292B"),
+            userBubble = Color.parseColor("#FFFD77"), userText = Color.parseColor("#080F10"),
+            aiBubble = Color.parseColor("#234A47"), aiBubbleBorder = Color.parseColor("#080F10"),
+            aiText = Color.parseColor("#F7F5ED"), avatarBg = Color.parseColor("#113537"),
+            inputBorder = Color.parseColor("#080F10"), sendColor = Color.parseColor("#FFFD77"),
+            toolOk = Color.parseColor("#A9DEAE"), toolDefault = Color.parseColor("#A8C4BE"),
+            divider = Color.parseColor("#080F10")
         ),
         "abyss_dark" to ChatColors(
             bg = Color.parseColor("#0C111B"), toolbarBg = Color.parseColor("#151D2E"),
@@ -66,13 +66,13 @@ object ThemeManager {
             divider = Color.parseColor("#222222")
         ),
         "ember_light" to ChatColors(
-            bg = Color.parseColor("#F5EDE5"), toolbarBg = Color.parseColor("#EDE3DA"),
-            userBubble = Color.parseColor("#C0542E"), userText = Color.parseColor("#FFFFFF"),
-            aiBubble = Color.parseColor("#EAE0D4"), aiBubbleBorder = Color.parseColor("#D8CBBC"),
-            aiText = Color.parseColor("#4A3828"), avatarBg = Color.parseColor("#C0542E"),
-            inputBorder = Color.parseColor("#C8BAB0"), sendColor = Color.parseColor("#C0542E"),
-            toolOk = Color.parseColor("#C0542E"), toolDefault = Color.parseColor("#C4B5A8"),
-            divider = Color.parseColor("#DDD2C6")
+            bg = Color.parseColor("#F7F5ED"), toolbarBg = Color.parseColor("#E6E7DB"),
+            userBubble = Color.parseColor("#FFFD77"), userText = Color.parseColor("#080F10"),
+            aiBubble = Color.parseColor("#FFFFFF"), aiBubbleBorder = Color.parseColor("#080F10"),
+            aiText = Color.parseColor("#113537"), avatarBg = Color.parseColor("#113537"),
+            inputBorder = Color.parseColor("#080F10"), sendColor = Color.parseColor("#113537"),
+            toolOk = Color.parseColor("#24724B"), toolDefault = Color.parseColor("#526762"),
+            divider = Color.parseColor("#080F10")
         ),
         "abyss_light" to ChatColors(
             bg = Color.parseColor("#E8EDF4"), toolbarBg = Color.parseColor("#DDE4EE"),
@@ -121,12 +121,12 @@ object ThemeManager {
             avatar = androidx.compose.ui.graphics.Color(avatarBg),
             accent = androidx.compose.ui.graphics.Color(sendColor),
             // Warm grays to match ember palette (never cool blue-purple)
-            textPrimary = if (dark) androidx.compose.ui.graphics.Color(0xFFF0EAE4.toInt())
-                          else androidx.compose.ui.graphics.Color(0xFF2C2218.toInt()),
-            textSecondary = if (dark) androidx.compose.ui.graphics.Color(0xFFB0A89E.toInt())
-                            else androidx.compose.ui.graphics.Color(0xFF6B5D52.toInt()),
-            textTertiary = if (dark) androidx.compose.ui.graphics.Color(0xFF7A6E64.toInt())
-                           else androidx.compose.ui.graphics.Color(0xFFA09488.toInt()),
+            textPrimary = if (dark) androidx.compose.ui.graphics.Color(0xFFF7F5ED.toInt())
+                          else androidx.compose.ui.graphics.Color(0xFF113537.toInt()),
+            textSecondary = if (dark) androidx.compose.ui.graphics.Color(0xFFC4D8D2.toInt())
+                            else androidx.compose.ui.graphics.Color(0xFF405955.toInt()),
+            textTertiary = if (dark) androidx.compose.ui.graphics.Color(0xFFA8C4BE.toInt())
+                           else androidx.compose.ui.graphics.Color(0xFF526762.toInt()),
             divider = androidx.compose.ui.graphics.Color(divider),
             inputBorder = androidx.compose.ui.graphics.Color(inputBorder),
         )

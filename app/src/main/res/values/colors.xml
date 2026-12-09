@@ -19,32 +19,32 @@
 
     <!-- Containers -->
     <color name="colorContainerBrighten">#FFFFFFFF</color>
-    <color name="colorContainerLow">#FFF8F8FC</color>
-    <color name="colorContainerBase">#FFF2F2F7</color>
-    <color name="colorContainerHigh">#FFE0E0EA</color>
-    <color name="colorContainerHighest">#FFD1D1D6</color>
+    <color name="colorContainerLow">#FFF7F5ED</color>
+    <color name="colorContainerBase">#FFE6E7DB</color>
+    <color name="colorContainerHigh">#FFD7DED5</color>
+    <color name="colorContainerHighest">#FFC4D8D2</color>
     <color name="colorContainerInverse">#FF2C2C2E</color>
 
     <!-- Backgrounds -->
-    <color name="colorBgPrimary">#FFFFFFFF</color>
-    <color name="colorBgSecondary">#FFF2F2F7</color>
+    <color name="colorBgPrimary">#FFF7F5ED</color>
+    <color name="colorBgSecondary">#FFE6E7DB</color>
     <color name="colorBgTertiary">#FFFFFFFF</color>
 
     <!-- Chat (Abyss light) -->
-    <color name="colorChatUserBubble">#FF2563EB</color>
-    <color name="colorChatAiBubble">#FFD5DFEE</color>
-    <color name="colorChatAiBubbleBorder">#FFB0C0D8</color>
-    <color name="colorChatAvatarBg">#FF2563EB</color>
-    <color name="colorChatInputBorder">#FFC8D4E4</color>
-    <color name="colorChatSendText">#FF2563EB</color>
-    <color name="colorChatToolOk">#FF2563EB</color>
-    <color name="colorChatToolDefault">#FF94A3B8</color>
-    <color name="colorChatDivider">#FFE2E8F0</color>
+    <color name="colorChatUserBubble">#FFFFFD77</color>
+    <color name="colorChatAiBubble">#FFFFFFFF</color>
+    <color name="colorChatAiBubbleBorder">#FF080F10</color>
+    <color name="colorChatAvatarBg">#FF113537</color>
+    <color name="colorChatInputBorder">#FF080F10</color>
+    <color name="colorChatSendText">#FF113537</color>
+    <color name="colorChatToolOk">#FF24724B</color>
+    <color name="colorChatToolDefault">#FF526762</color>
+    <color name="colorChatDivider">#FF080F10</color>
 
     <!-- Borders & Dividers -->
     <color name="colorBorderLow">#0A000000</color>
-    <color name="colorBorderBase">#0F000000</color>
-    <color name="colorBorderHigh">#1F000000</color>
+    <color name="colorBorderBase">#FF080F10</color>
+    <color name="colorBorderHigh">#FF080F10</color>
 
     <!-- Overlays -->
     <color name="colorOverlayDim">#80000000</color>
@@ -52,14 +52,14 @@
     <color name="colorOverlayLabel">#AD000000</color>
 
     <!-- Brand -->
-    <color name="colorBrandPrimary">#FF5856D6</color>
-    <color name="colorBrandOnPrimary">#FFFFFFFF</color>
-    <color name="colorBrandContainer">#FFF7F7FF</color>
-    <color name="colorBrandOnContainer">#FF2F2D84</color>
-    <color name="colorBrandFixedOnContainer">#FF2F2D84</color>
-    <color name="colorBrandVariant">#FF7E7DB2</color>
-    <color name="colorBrandOnVariant">#FFE5E4FF</color>
-    <color name="colorBrandLowButtonBg">#FFE5E4FF</color>
+    <color name="colorBrandPrimary">#FFFFFD77</color>
+    <color name="colorBrandOnPrimary">#FF080F10</color>
+    <color name="colorBrandContainer">#FFE6E7DB</color>
+    <color name="colorBrandOnContainer">#FF113537</color>
+    <color name="colorBrandFixedOnContainer">#FF113537</color>
+    <color name="colorBrandVariant">#FF526762</color>
+    <color name="colorBrandOnVariant">#FFF7F5ED</color>
+    <color name="colorBrandLowButtonBg">#FFE6E7DB</color>
 
     <!-- Error -->
     <color name="colorErrorPrimary">#FFF6685D</color>

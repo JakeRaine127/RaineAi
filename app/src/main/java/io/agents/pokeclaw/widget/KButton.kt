@@ -37,11 +37,12 @@ class KButton @JvmOverloads constructor(
 ) : AppCompatTextView(context, attrs, defStyleAttr) {
 
     private var bgColor: Int = context.getColor(R.color.colorBrandPrimary)
-    private var borderColor: Int = 0x00000000 // transparent
-    private var cornerRadiusPx: Float = pt(12f)
+    private var borderColor: Int = 0xFF080F10.toInt()
+    private var cornerRadiusPx: Float = pt(7f)
 
     init {
         gravity = Gravity.CENTER
+        setTypeface(typeface, android.graphics.Typeface.BOLD)
         setTextColor(context.getColor(R.color.colorBrandOnPrimary))
         if (attrs?.getAttributeValue("http://schemas.android.com/apk/res/android", "textSize") == null) {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
@@ -80,7 +81,7 @@ class KButton @JvmOverloads constructor(
         val shape = android.graphics.drawable.GradientDrawable().apply {
             setColor(bgColor)
             setCornerRadius(cornerRadiusPx)
-            setStroke(pt(1f).toInt(), borderColor)
+            setStroke(pt(1.5f).toInt(), borderColor)
         }
         background = shape
     }

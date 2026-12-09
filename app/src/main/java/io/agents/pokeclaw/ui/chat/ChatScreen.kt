@@ -548,7 +548,7 @@ private fun UserBubble(text: String, colors: PokeclawColors) {
     ) {
         Surface(
             color = colors.userBubble,
-            shape = RoundedCornerShape(20.dp, 20.dp, 4.dp, 20.dp),
+            shape = RoundedCornerShape(10.dp, 10.dp, 3.dp, 10.dp),
         ) {
             Text(
                 text = text,
@@ -585,7 +585,7 @@ private fun AssistantBubble(text: String, colors: PokeclawColors) {
             // Typing indicator
             Surface(
                 color = colors.aiBubble,
-                shape = RoundedCornerShape(20.dp, 20.dp, 20.dp, 4.dp),
+                shape = RoundedCornerShape(10.dp, 10.dp, 10.dp, 3.dp),
                 border = androidx.compose.foundation.BorderStroke(0.5.dp, colors.aiBubbleBorder),
             ) {
                 TypingIndicator(
@@ -596,7 +596,7 @@ private fun AssistantBubble(text: String, colors: PokeclawColors) {
         } else {
             Surface(
                 color = colors.aiBubble,
-                shape = RoundedCornerShape(20.dp, 20.dp, 20.dp, 4.dp),
+                shape = RoundedCornerShape(10.dp, 10.dp, 10.dp, 3.dp),
                 border = androidx.compose.foundation.BorderStroke(0.5.dp, colors.aiBubbleBorder),
             ) {
                 Text(
@@ -1522,7 +1522,7 @@ private fun SkillCard(
     isActive: Boolean = false,
     colors: PokeclawColors,
 ) {
-    val activeOrange = Color(0xFFE8751A)
+    val activeOrange = Color(0xFF24724B)
     val borderColor = when {
         isActive -> activeOrange
         isActivating -> colors.accent
