@@ -72,6 +72,31 @@ class DefaultAgentService : AgentService {
     private var executor: ExecutorService? = null
     private val running = AtomicBoolean(false)
     private val cancelled = AtomicBoolean(false)
+    private val pauseLock = java.lang.Object()
+    @Volatile private var pauseRequested = false
+    @Volatile private var parked = false
+    override fun pause(): Boolean = synchronized(pauseLock) {
+        if (!running.get() || cancelled.get()) false else { pauseRequested = true; true }
+    }
+    override fun resume(): Boolean = synchronized(pauseLock) {
+        if (!running.get() || !pauseRequested) false else {
+            pauseRequested = false
+            pauseLock.notifyAll()
+            true
+        }
+    }
+    override fun isPaused(): Boolean = parked
+    private fun awaitPermission() {
+        synchronized(pauseLock) {
+            try {
+                while (pauseRequested && !cancelled.get()) {
+                    parked = true
+                    pauseLock.wait()
+                }
+            } finally { parked = false }
+        }
+        if (cancelled.get()) throw java.util.concurrent.CancellationException("Task cancelled")
+    }
 
     override fun initialize(config: AgentConfig) {
         this.config = config
@@ -107,7 +132,7 @@ class DefaultAgentService : AgentService {
         }
 
         running.set(true)
-        cancelled.set(false)
+        synchronized(pauseLock) { cancelled.set(false); pauseRequested = false; parked = false }
 
         executor?.submit {
             try {
@@ -403,6 +428,7 @@ class DefaultAgentService : AgentService {
         var consecutiveNoToolCalls = 0
 
         while (iterations < maxIterations && !cancelled.get()) {
+            awaitPermission()
             iterations++
             callback.onLoopStart(iterations)
 
@@ -419,6 +445,7 @@ class DefaultAgentService : AgentService {
                 return
             }
 
+            awaitPermission()
             // Accumulate token usage
             llmResponse.tokenUsage?.totalTokenCount()?.let { totalTokens += it }
             tokenMonitor.record(
@@ -517,9 +544,11 @@ class DefaultAgentService : AgentService {
                 }
                 if (params == null) params = HashMap()
 
+                awaitPermission()
                 val result = ToolRegistry.getInstance().executeTool(toolName, params)
                 val paramsString = if (params.isEmpty()) "" else params.toString()
                 callback.onToolResult(iterations, toolName, displayName, paramsString, result)
+                awaitPermission()
 
                 // System dialog blocking detected → notify user and stop task
                 if (!result.isSuccess && result.error == GetScreenInfoTool.SYSTEM_DIALOG_BLOCKED) {
@@ -633,7 +662,7 @@ class DefaultAgentService : AgentService {
     }
 
     override fun cancel() {
-        cancelled.set(true)
+        synchronized(pauseLock) { cancelled.set(true); pauseRequested = false; pauseLock.notifyAll() }
     }
 
     override fun shutdown() {

@@ -106,9 +106,17 @@ class TaskOrchestrator(
 
     // ==================== Task Execution ====================
 
-    // Cooperative cancellation: retain the task lock until the agent callback finishes.
+    // Cooperative suspension: retain the task lock and live agent context.
     fun interruptExternalTask(id: String): Boolean {
         if (inProgressTaskMessageId != id || !::agentService.isInitialized || !agentService.isRunning()) return false
+        return agentService.pause()
+    }
+    fun resumeExternalTask(id: String): Boolean =
+        inProgressTaskMessageId == id && ::agentService.isInitialized && agentService.resume()
+    fun externalTaskPaused(id: String): Boolean =
+        inProgressTaskMessageId == id && ::agentService.isInitialized && agentService.isPaused()
+    fun cancelExternalTask(id: String): Boolean {
+        if(inProgressTaskMessageId != id || !::agentService.isInitialized) return false
         agentService.cancel()
         return true
     }

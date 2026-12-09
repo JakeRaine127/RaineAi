@@ -31,17 +31,28 @@ class RaineTaskProvider : ContentProvider() {
         synchronized(lock) {
             if (method == "getTask") {
                 if (arg != taskId || taskId.isBlank()) return failure("Task unavailable")
+                if(state=="pausing" && appViewModel.taskOrchestrator.externalTaskPaused(taskId)) { state="paused"; detail="Task suspended; context retained" }
                 return snapshot()
             }
-            if (method == "interruptTask") {
+            if (method in setOf("interruptTask","resumeTask","cancelTask")) {
                 if (arg != taskId || taskId.isBlank()) return failure("Task unavailable")
                 if (state in terminal) return snapshot()
                 val id = taskId
-                if (state == "queued") { state="cancelled"; detail="Superseded by voice"; return snapshot() }
-                state="interrupting"; detail="Stopping at the next safe boundary"
-                Handler(Looper.getMainLooper()).post {
-                    synchronized(lock) {
-                        if(taskId==id && state=="interrupting") appViewModel.taskOrchestrator.interruptExternalTask(id)
+                when(method) {
+                    "interruptTask" -> {
+                        if (state == "paused" || state == "pausing") return snapshot()
+                        if (state != "running") return failure("Task not ready to pause")
+                        if (!appViewModel.taskOrchestrator.interruptExternalTask(id)) return failure("Task cannot be paused at this stage")
+                        state="pausing"; detail="Waiting for a safe stopping point"
+                    }
+                    "resumeTask" -> {
+                        if (state !in setOf("paused","pausing")) return failure("Task is not paused")
+                        if (!appViewModel.taskOrchestrator.resumeExternalTask(id)) return failure("Task cannot be resumed")
+                        state="running"; detail="Resuming existing task"
+                    }
+                    "cancelTask" -> {
+                        if (!appViewModel.taskOrchestrator.cancelExternalTask(id)) return failure("Task cannot be cancelled")
+                        state="cancelling"; detail="Cancelling task"
                     }
                 }
                 return snapshot()
@@ -50,14 +61,14 @@ class RaineTaskProvider : ContentProvider() {
             val text = extras?.getString("text")?.trim().orEmpty()
             if (text.isEmpty() || text.length > 4000) return failure("Invalid task")
             if (!KVUtils.hasLlmConfig() || KVUtils.getLlmProvider() != "LOCAL") return failure("Configure the on-device model in Raine AI first")
-            if (state in setOf("queued","running","interrupting") || appViewModel.taskOrchestrator.externalEngineBusy()) return failure("Another AI task is running")
+            if (state in setOf("queued","running","pausing","paused","cancelling") || appViewModel.taskOrchestrator.externalEngineBusy()) return failure("Another AI task is running")
             val id = "raine_voice_" + UUID.randomUUID().toString()
             taskId=id; state="queued"; detail="Waiting for local model"
             Handler(Looper.getMainLooper()).post {
                 fun update(next: String, message: String) = synchronized(lock) {
                     if (taskId == id && state !in terminal) {
-                        if(state=="interrupting") { if(next in terminal) { state="cancelled"; detail="Superseded by voice" } }
-                        else { state=next; detail=message.take(8000) }
+                        if(state=="cancelling") { if(next in terminal) { state="cancelled"; detail="Task cancelled" } }
+                        else if(state !in setOf("pausing","paused") || next in terminal) { state=next; detail=message.take(8000) }
                     }
                 }
                 try {
