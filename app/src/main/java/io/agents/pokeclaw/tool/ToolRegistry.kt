@@ -30,6 +30,7 @@ object ToolRegistry {
     }
 
     private fun registerCommonTools() {
+        register(GuardianTool())
         register(GetScreenInfoTool())
         register(FindNodeInfoTool())
         register(InputTextTool())

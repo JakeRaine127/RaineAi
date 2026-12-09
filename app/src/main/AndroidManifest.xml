@@ -22,6 +22,10 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
 
+    <uses-permission android:name="com.raine.guardian.permission.CONTROL" />
+    <permission android:name="io.agents.pokeclaw.permission.RAINE_TASK" android:protectionLevel="signature" />
+    <queries><provider android:authorities="com.raine.guardian.control" /></queries>
+
     <!-- Device features -->
     <uses-feature
         android:name="android.hardware.touchscreen"
@@ -117,6 +121,7 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
+        <provider android:name=".RaineTaskProvider" android:authorities="io.agents.pokeclaw.raine.control" android:exported="true" android:permission="io.agents.pokeclaw.permission.RAINE_TASK" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
