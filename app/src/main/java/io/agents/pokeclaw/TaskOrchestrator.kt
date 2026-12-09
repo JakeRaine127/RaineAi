@@ -151,7 +151,7 @@ class TaskOrchestrator(
         }
 
         // Tier 1: Deterministic routing
-        val route = pipelineRouter.route(task)
+        val route = if (messageID.startsWith("raine_voice_")) PipelineRouter.Route.AgentLoop(task) else pipelineRouter.route(task)
         when (route) {
             is PipelineRouter.Route.DirectIntent -> {
                 XLog.i(TAG, "Pipeline Tier 1: DirectIntent — ${route.description}")
