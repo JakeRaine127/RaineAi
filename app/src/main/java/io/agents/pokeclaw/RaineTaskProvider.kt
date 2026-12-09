@@ -33,19 +33,36 @@ class RaineTaskProvider : ContentProvider() {
                 if (arg != taskId || taskId.isBlank()) return failure("Task unavailable")
                 return snapshot()
             }
+            if (method == "interruptTask") {
+                if (arg != taskId || taskId.isBlank()) return failure("Task unavailable")
+                if (state in terminal) return snapshot()
+                val id = taskId
+                if (state == "queued") { state="cancelled"; detail="Superseded by voice"; return snapshot() }
+                state="interrupting"; detail="Stopping at the next safe boundary"
+                Handler(Looper.getMainLooper()).post {
+                    synchronized(lock) {
+                        if(taskId==id && state=="interrupting") appViewModel.taskOrchestrator.interruptExternalTask(id)
+                    }
+                }
+                return snapshot()
+            }
             if (method != "submitTask") return failure("Unknown operation")
             val text = extras?.getString("text")?.trim().orEmpty()
             if (text.isEmpty() || text.length > 4000) return failure("Invalid task")
             if (!KVUtils.hasLlmConfig() || KVUtils.getLlmProvider() != "LOCAL") return failure("Configure the on-device model in Raine AI first")
-            if (state in setOf("queued","running") || appViewModel.isTaskRunning()) return failure("Another AI task is running")
-            val id = UUID.randomUUID().toString()
+            if (state in setOf("queued","running","interrupting") || appViewModel.taskOrchestrator.externalEngineBusy()) return failure("Another AI task is running")
+            val id = "raine_voice_" + UUID.randomUUID().toString()
             taskId=id; state="queued"; detail="Waiting for local model"
             Handler(Looper.getMainLooper()).post {
                 fun update(next: String, message: String) = synchronized(lock) {
-                    if (taskId == id && state !in terminal) { state=next; detail=message.take(8000) }
+                    if (taskId == id && state !in terminal) {
+                        if(state=="interrupting") { if(next in terminal) { state="cancelled"; detail="Superseded by voice" } }
+                        else { state=next; detail=message.take(8000) }
+                    }
                 }
                 try {
-                    if (appViewModel.isTaskRunning()) { update("failed","Another AI task is running"); return@post }
+                    if (synchronized(lock) { taskId!=id || state!="queued" }) return@post
+                    if (appViewModel.taskOrchestrator.externalEngineBusy()) { update("failed","Another AI task is running"); return@post }
                     if (KVUtils.getLlmProvider() != "LOCAL") { update("failed","Local model required"); return@post }
                     update("running","Running local task")
                     appViewModel.startTask(text,id) { event ->

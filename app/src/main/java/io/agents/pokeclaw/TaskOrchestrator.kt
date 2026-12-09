@@ -106,6 +106,14 @@ class TaskOrchestrator(
 
     // ==================== Task Execution ====================
 
+    // Cooperative cancellation: retain the task lock until the agent callback finishes.
+    fun interruptExternalTask(id: String): Boolean {
+        if (inProgressTaskMessageId != id || !::agentService.isInitialized || !agentService.isRunning()) return false
+        agentService.cancel()
+        return true
+    }
+    fun externalEngineBusy(): Boolean = isTaskRunning() || (::agentService.isInitialized && agentService.isRunning())
+
     fun cancelCurrentTask() {
         if (!isTaskRunning()) return
         if (::agentService.isInitialized) {
@@ -302,7 +310,7 @@ class TaskOrchestrator(
                 ChannelManager.flushMessages(channel)
                 FloatingCircleManager.setSuccessState()
                 // Auto-return to PokeClaw after in-app task completes
-                if (channel == Channel.LOCAL) {
+                if (channel == Channel.LOCAL && !messageID.startsWith("raine_voice_")) {
                     XLog.i(TAG, "onComplete: auto-returning to PokeClaw chatroom")
                     try {
                         val context = ClawApplication.instance
