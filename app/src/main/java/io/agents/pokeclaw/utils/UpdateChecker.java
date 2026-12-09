@@ -17,14 +17,14 @@ import java.net.URL;
 import java.util.concurrent.Executors;
 
 /**
- * Checks GitHub Releases for a newer version of PokeClaw.
+ * Checks GitHub Releases for a newer version of Raine AI.
  * Call checkForUpdate() once in onCreate — it runs on a background thread,
  * shows a dialog on the main thread if a newer version exists.
  */
 public class UpdateChecker {
 
     private static final String TAG = "UpdateChecker";
-    private static final String GITHUB_API = "https://api.github.com/repos/agents-io/PokeClaw/releases/latest";
+    private static final String GITHUB_API = "https://api.github.com/repos/JakeRaine127/RaineAi/releases/latest";
     private static final long CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // Once per day
 
     public static void checkForUpdate(Activity activity) {
@@ -99,7 +99,7 @@ public class UpdateChecker {
         try {
             new AlertDialog.Builder(activity)
                     .setTitle("Update Available")
-                    .setMessage("PokeClaw v" + version + " is available. You are running an older version.\n\nWould you like to download the update?")
+                    .setMessage("Raine AI v" + version + " is available. You are running an older version.\n\nWould you like to download the update?")
                     .setPositiveButton("Download", (d, w) -> {
                         activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
                     })

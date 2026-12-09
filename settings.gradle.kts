@@ -26,6 +26,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "PokeClaw"
+rootProject.name = "RaineAi"
 include(":app")
  

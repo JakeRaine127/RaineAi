@@ -37,7 +37,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
 /**
- * PokeClaw Chat Screen — Jetpack Compose
+ * Raine AI Chat Screen — Jetpack Compose
  * Inspired by WhatsApp/Telegram/Slack dark theme
  */
 
@@ -325,7 +325,7 @@ private fun ChatTopBar(
         TopAppBar(
             title = {
                 Text(
-                    "PokeClaw",
+                    "Raine AI",
                     fontWeight = FontWeight.Bold,
                     fontSize = 18.sp,
                 )
@@ -573,7 +573,7 @@ private fun AssistantBubble(text: String, colors: PokeclawColors) {
         // Avatar
         androidx.compose.foundation.Image(
             painter = painterResource(R.drawable.pokeclaw_avatar),
-            contentDescription = "PokeClaw",
+            contentDescription = "Raine AI",
             modifier = Modifier
                 .size(32.dp)
                 .clip(CircleShape),
@@ -996,7 +996,7 @@ private fun DownloadOverlay(progress: Int, colors: PokeclawColors) {
             ) {
                 androidx.compose.foundation.Image(
                     painter = painterResource(R.drawable.pokeclaw_avatar),
-                    contentDescription = "PokeClaw",
+                    contentDescription = "Raine AI",
                     modifier = Modifier
                         .size(64.dp)
                         .clip(RoundedCornerShape(16.dp)),
@@ -1082,14 +1082,14 @@ private fun EmptyStateWithPrompts(
     ) {
         androidx.compose.foundation.Image(
             painter = painterResource(R.drawable.pokeclaw_avatar),
-            contentDescription = "PokeClaw",
+            contentDescription = "Raine AI",
             modifier = Modifier
                 .size(72.dp)
                 .clip(RoundedCornerShape(18.dp)),
         )
         Spacer(Modifier.height(12.dp))
         Text(
-            "PokeClaw",
+            "Raine AI",
             fontSize = 22.sp,
             fontWeight = FontWeight.Bold,
             color = colors.textPrimary,
@@ -1285,7 +1285,7 @@ private fun SidebarContent(
             )
             Spacer(Modifier.width(10.dp))
             Text(
-                "PokeClaw",
+                "Raine AI",
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
                 color = colors.textPrimary,

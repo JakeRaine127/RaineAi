@@ -45,7 +45,7 @@ class ForegroundService : Service() {
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
                 )
                 val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-                    .setContentTitle("PokeClaw · Task in progress")
+                    .setContentTitle("Raine AI · Task in progress")
                     .setContentText(statusText)
                     .setSmallIcon(R.drawable.ic_launcher)
                     .setContentIntent(pendingIntent)

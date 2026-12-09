@@ -45,7 +45,7 @@ import com.google.ai.edge.litertlm.SamplerConfig
 import java.util.concurrent.Executors
 
 /**
- * PokeClaw Chat Activity — Compose UI with LiteRT-LM backend.
+ * Raine AI Chat Activity — Compose UI with LiteRT-LM backend.
  *
  * Backend logic (LLM engine, chat history, compaction) stays here.
  * UI is delegated to ChatScreen composable.
@@ -542,7 +542,7 @@ class ComposeChatActivity : ComponentActivity() {
             if (!ClawAccessibilityService.isEnabledInSettings(this)) {
                 addSystem("Task mode needs Accessibility permission to control your phone.")
                 startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                Toast.makeText(this, "Enable PokeClaw in Accessibility settings", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Enable Raine AI in Accessibility settings", Toast.LENGTH_LONG).show()
                 sendTaskRetryCount = 0
                 return
             }
@@ -819,14 +819,14 @@ class ComposeChatActivity : ComponentActivity() {
         Handler(Looper.getMainLooper()).postDelayed({
             _isProcessing.value = false
             addSystem("✓ Auto-reply is now active for $contact.\nMonitoring in background — you can stop anytime from the bar above.")
-            // Stay in PokeClaw — ClawNotificationListener catches notifications
+            // Stay in Raine AI — ClawNotificationListener catches notifications
             // regardless of which app is in foreground. No need to press Home.
-            XLog.i(TAG, "handleMonitorTask: monitor active, staying in PokeClaw")
+            XLog.i(TAG, "handleMonitorTask: monitor active, staying in Raine AI")
         }, 1500)
     }
 
     /**
-     * Check if PokeClaw's NotificationListenerService is enabled.
+     * Check if Raine AI's NotificationListenerService is enabled.
      * Required for monitor/auto-reply to detect incoming messages.
      */
     private fun isNotificationListenerEnabled(): Boolean {
@@ -861,7 +861,7 @@ class ComposeChatActivity : ComponentActivity() {
 
     /**
      * Request notification permission (Android 13+) and start ForegroundService
-     * so the user sees task progress in the status bar while PokeClaw is in background.
+     * so the user sees task progress in the status bar while Raine AI is in background.
      */
     private fun ensureNotificationPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
