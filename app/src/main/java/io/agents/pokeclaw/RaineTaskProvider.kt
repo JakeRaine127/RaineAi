@@ -11,6 +11,8 @@ import android.os.Handler
 import android.os.Looper
 import io.agents.pokeclaw.utils.KVUtils
 import java.util.UUID
+import io.agents.pokeclaw.agent.TaskJournal
+import org.json.JSONObject
 
 class RaineTaskProvider : ContentProvider() {
     companion object {
@@ -18,6 +20,7 @@ class RaineTaskProvider : ContentProvider() {
         private var taskId = ""
         private var state = "idle"
         private var detail = ""
+        private var restored = false
         private val terminal = setOf("completed", "failed", "cancelled")
     }
     override fun onCreate() = true
@@ -29,14 +32,36 @@ class RaineTaskProvider : ContentProvider() {
         fun failure(message: String) = Bundle().apply { putBoolean("ok",false); putString("error",message) }
         fun snapshot() = Bundle().apply { putBoolean("ok",true); putString("taskId",taskId); putString("state",state); putString("message",detail) }
         synchronized(lock) {
+            if(!restored) {
+                restored=true
+                TaskJournal.read()?.let { saved ->
+                    taskId=saved.optString("id")
+                    state=saved.optString("state","idle")
+                    detail=saved.optString("detail")
+                    if(state !in terminal && state!="idle") {
+                        state="recovery_required"
+                        detail="Previous task saved, but live engine was lost. Review recovery record; no automatic replay."
+                        TaskJournal.update(taskId) { it.put("state",state).put("detail",detail) }
+                    }
+                }
+            }
+            fun persist() { TaskJournal.update(taskId) { it.put("state",state).put("detail",detail) } }
+            if(method=="getRecoveryRecord") {
+                if(arg!=taskId || taskId.isBlank()) return failure("Task unavailable")
+                return snapshot().apply { putString("recovery",TaskJournal.read()?.toString()) }
+            }
             if (method == "getTask") {
                 if (arg != taskId || taskId.isBlank()) return failure("Task unavailable")
-                if(state=="pausing" && appViewModel.taskOrchestrator.externalTaskPaused(taskId)) { state="paused"; detail="Task suspended; context retained" }
+                if(state=="pausing" && appViewModel.taskOrchestrator.externalTaskPaused(taskId)) { state="paused"; detail="Task suspended; context retained"; persist() }
                 return snapshot()
             }
             if (method in setOf("interruptTask","resumeTask","cancelTask")) {
                 if (arg != taskId || taskId.isBlank()) return failure("Task unavailable")
                 if (state in terminal) return snapshot()
+                if(state=="recovery_required") {
+                    if(method=="cancelTask") { state="cancelled"; detail="Saved task discarded"; persist(); return snapshot() }
+                    return failure("Live engine lost. Review saved task before starting a replacement; automatic replay disabled.")
+                }
                 val id = taskId
                 when(method) {
                     "interruptTask" -> {
@@ -55,20 +80,23 @@ class RaineTaskProvider : ContentProvider() {
                         state="cancelling"; detail="Cancelling task"
                     }
                 }
+                persist()
                 return snapshot()
             }
             if (method != "submitTask") return failure("Unknown operation")
             val text = extras?.getString("text")?.trim().orEmpty()
             if (text.isEmpty() || text.length > 4000) return failure("Invalid task")
             if (!KVUtils.hasLlmConfig() || KVUtils.getLlmProvider() != "LOCAL") return failure("Configure the on-device model in Raine AI first")
-            if (state in setOf("queued","running","pausing","paused","cancelling") || appViewModel.taskOrchestrator.externalEngineBusy()) return failure("Another AI task is running")
+            if (state in setOf("queued","running","pausing","paused","cancelling","recovery_required") || appViewModel.taskOrchestrator.externalEngineBusy()) return failure("Another AI task is running")
             val id = "raine_voice_" + UUID.randomUUID().toString()
             taskId=id; state="queued"; detail="Waiting for local model"
+            TaskJournal.write(JSONObject().put("id",id).put("prompt",text).put("state",state).put("detail",detail).put("createdAt",System.currentTimeMillis()))
             Handler(Looper.getMainLooper()).post {
                 fun update(next: String, message: String) = synchronized(lock) {
                     if (taskId == id && state !in terminal) {
                         if(state=="cancelling") { if(next in terminal) { state="cancelled"; detail="Task cancelled" } }
                         else if(state !in setOf("pausing","paused") || next in terminal) { state=next; detail=message.take(8000) }
+                        TaskJournal.update(id) { it.put("state",state).put("detail",detail) }
                     }
                 }
                 try {

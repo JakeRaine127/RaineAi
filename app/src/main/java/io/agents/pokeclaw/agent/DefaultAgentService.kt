@@ -91,6 +91,8 @@ class DefaultAgentService : AgentService {
             try {
                 while (pauseRequested && !cancelled.get()) {
                     parked = true
+                    val id = ClawApplication.appViewModelInstance.inProgressTaskMessageId
+                    if(id.startsWith("raine_voice_")) TaskJournal.update(id) { it.put("state","paused").put("detail","Suspended at a safe boundary") }
                     pauseLock.wait()
                 }
             } finally { parked = false }
@@ -206,6 +208,7 @@ class DefaultAgentService : AgentService {
     private fun chatWithRetry(messages: List<ChatMessage>, callback: AgentCallback, iteration: Int): LlmResponse {
         var lastException: Exception? = null
         for (attempt in 0 until MAX_API_RETRIES) {
+            awaitPermission()
             if (cancelled.get()) throw RuntimeException(ClawApplication.instance.getString(R.string.agent_task_cancelled))
             try {
                 return if (config.streaming) {
@@ -374,6 +377,7 @@ class DefaultAgentService : AgentService {
     // ==================== Main Execution Loop ====================
 
     private fun runAgentLoop(userPrompt: String, callback: AgentCallback) {
+        awaitPermission()
         // Pre-flight check
         preCheck()?.let {
             callback.onError(0, RuntimeException(it), 0)
@@ -402,6 +406,7 @@ class DefaultAgentService : AgentService {
             try {
                 val screenTool = ToolRegistry.getInstance().getTool("get_screen_info")
                 if (screenTool != null) {
+                    awaitPermission()
                     val screenResult = screenTool.execute(emptyMap())
                     if (screenResult.isSuccess && !screenResult.data.isNullOrBlank()) {
                         XLog.i(TAG, "runAgentLoop: pre-warm screen attached (${screenResult.data!!.length} chars)")
@@ -438,6 +443,7 @@ class DefaultAgentService : AgentService {
             // LLM call (with retry)
             val llmResponse: LlmResponse
             try {
+                awaitPermission()
                 llmResponse = chatWithRetry(messages, callback, iterations)
             } catch (e: Exception) {
                 XLog.e(TAG, "LLM API call failed after retries", e)
@@ -544,8 +550,21 @@ class DefaultAgentService : AgentService {
                 }
                 if (params == null) params = HashMap()
 
+                val journalId = ClawApplication.appViewModelInstance.inProgressTaskMessageId
                 awaitPermission()
+                // Record an in-flight operation before dispatch. If the process dies,
+                // this operation's result is unknown and must never be auto-replayed.
+                if(journalId.startsWith("raine_voice_")) TaskJournal.update(journalId) {
+                    it.put("inFlight",org.json.JSONObject().put("name",toolName).put("round",iterations))
+                }
                 val result = ToolRegistry.getInstance().executeTool(toolName, params)
+                if(journalId.startsWith("raine_voice_")) TaskJournal.update(journalId) {
+                    val history=it.optJSONArray("completedTools") ?: org.json.JSONArray()
+                    history.put(org.json.JSONObject().put("name",toolName).put("round",iterations).put("success",result.isSuccess).put("result", (result.data ?: result.error ?: "").take(4000)))
+                    while(history.length()>100) history.remove(0)
+                    it.put("completedTools",history).remove("inFlight")
+                    it.put("round",iterations).put("tokens",totalTokens)
+                }
                 val paramsString = if (params.isEmpty()) "" else params.toString()
                 callback.onToolResult(iterations, toolName, displayName, paramsString, result)
                 awaitPermission()
@@ -571,6 +590,7 @@ class DefaultAgentService : AgentService {
                     try {
                         Thread.sleep(SCREEN_SETTLE_MS) // let UI animate/settle
                         val screenTool = ToolRegistry.getInstance().getTool("get_screen_info")
+                        awaitPermission()
                         val screenAfter = screenTool?.execute(emptyMap())
                         if (screenAfter != null && screenAfter.isSuccess && !screenAfter.data.isNullOrBlank()) {
                             // Update lastScreenHash for loop detection
