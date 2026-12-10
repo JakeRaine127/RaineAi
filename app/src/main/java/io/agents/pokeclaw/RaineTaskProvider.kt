@@ -15,6 +15,7 @@ import io.agents.pokeclaw.agent.TaskJournal
 import org.json.JSONObject
 import io.agents.pokeclaw.agent.VoiceIntentRouter
 import io.agents.pokeclaw.agent.VoiceTaskState
+import io.agents.pokeclaw.agent.StructuredTaskPlan
 import io.agents.pokeclaw.agent.VoicePlanningCommands
 import io.agents.pokeclaw.agent.VoiceTaskState.Stage
 import io.agents.pokeclaw.agent.VoicePlanningCommands.Action
@@ -56,7 +57,7 @@ class RaineTaskProvider : ContentProvider() {
                 }
             }
             fun persist() { TaskJournal.update(taskId) { it.put("state",state).put("detail",detail) }; if(mode==VoiceIntentRouter.Mode.AUTOMATION) VoiceTaskState.execution(taskId,state,detail) }
-            if(method=="getContext") return snapshot().apply { putStringArrayList("instructions",ArrayList(VoiceTaskState.get().instructions)) }
+            if(method=="getContext") return snapshot().apply { putStringArrayList("instructions",ArrayList(VoiceTaskState.get().instructions)); putString("operations",org.json.JSONArray().apply { VoiceTaskState.get().operations.forEach { op -> put(JSONObject().put("id",op.id).put("instruction",op.instruction).put("sourceIndex",op.sourceIndex).put("dependsOn",org.json.JSONArray(op.dependsOn))) } }.toString()) }
             if(method=="getRecoveryRecord") {
                 if(arg!=taskId || taskId.isBlank()) return failure("Task unavailable")
                 return snapshot().apply { putString("recovery",TaskJournal.read()?.toString()) }
@@ -119,13 +120,15 @@ class RaineTaskProvider : ContentProvider() {
                     val existing=if(context.stage==Stage.PLANNING)context.instructions else emptyList()
                     val instructions=existing+listOfNotNull(text.takeIf{it.isNotBlank()})
                     if(instructions.size>20 || instructions.sumOf{it.length}>16000)return failure("Task plan is full.")
-                    VoiceTaskState.save(VoiceTaskState.Context(Stage.PLANNING,instructions,planningActive=true))
+                    val ops=if(instructions.isEmpty()) emptyList() else try { StructuredTaskPlan.build(instructions).operations } catch(e:IllegalArgumentException){ return failure(e.message ?: "Invalid plan") }
+                    VoiceTaskState.save(VoiceTaskState.Context(Stage.PLANNING,instructions,planningActive=true,operations=ops))
                     return acknowledge(if(text.isBlank())"Task planning ready. Tell me what to do, then say begin task." else "Instruction added. Add more or say begin task.")
                 }
                 Action.APPEND -> {
                     val instructions=context.instructions+text
                     if(instructions.size>20 || instructions.sumOf{it.length}>16000)return failure("Task plan is full.")
-                    VoiceTaskState.save(context.copy(stage=Stage.PLANNING,instructions=instructions,planningActive=true))
+                    val ops=try { StructuredTaskPlan.build(instructions).operations } catch(e:IllegalArgumentException){ return failure(e.message ?: "Invalid plan") }
+                    VoiceTaskState.save(context.copy(stage=Stage.PLANNING,instructions=instructions,planningActive=true,operations=ops))
                     return acknowledge("Instruction added. Say begin task when ready.")
                 }
                 Action.LEAVE -> {
@@ -142,12 +145,13 @@ class RaineTaskProvider : ContentProvider() {
                     return acknowledge("Task plan cancelled.")
                 }
                 Action.STATUS -> return acknowledge("Task state: "+context.stage.name.lowercase().replace('_',' ')+
-                    if(context.instructions.isEmpty()) "." else "\n"+context.instructions.mapIndexed{i,item -> "${i+1}. $item"}.joinToString("\n"))
+                    if(context.instructions.isEmpty()) "." else "\n"+(if(context.operations.isNotEmpty()) StructuredTaskPlan.Plan(context.operations).describe() else StructuredTaskPlan.build(context.instructions).describe()))
                 Action.BEGIN -> {
                     if(context.stage!=Stage.PLANNING || context.instructions.isEmpty())return acknowledge("No task instructions saved. Say perform this task first.")
-                    text=context.instructions.mapIndexed{i,item -> "${i+1}. $item"}.joinToString("\n")
+                    val plan=try { StructuredTaskPlan.build(context.instructions) } catch(e:IllegalArgumentException){ return failure(e.message ?: "Invalid plan") }
+                    text=plan.executionPrompt()
                     mode=VoiceIntentRouter.Mode.AUTOMATION
-                    VoiceTaskState.save(context.copy(stage=Stage.EXECUTING,taskId=id,planningActive=false,result=""))
+                    VoiceTaskState.save(context.copy(stage=Stage.EXECUTING,taskId=id,planningActive=false,result="",operations=plan.operations))
                 }
                 Action.CHAT -> mode=VoiceIntentRouter.Mode.CHAT
             }

@@ -10,7 +10,8 @@ import java.io.File
 object VoiceTaskState {
     enum class Stage { CONVERSATION, PLANNING, EXECUTING, SUSPENDED, AWAITING_INPUT, COMPLETED, FAILED, CANCELLED, RECOVERY_REQUIRED }
     data class Context(val stage: Stage = Stage.CONVERSATION, val instructions: List<String> = emptyList(),
-        val taskId: String = "", val result: String = "", val planningActive: Boolean = false)
+        val taskId: String = "", val result: String = "", val planningActive: Boolean = false,
+        val operations: List<StructuredTaskPlan.Operation> = emptyList())
     private fun file() = AtomicFile(File(ClawApplication.instance.filesDir,"voice-context.json"))
     private var current: Context? = null
     @Synchronized fun get(): Context {
@@ -19,7 +20,16 @@ object VoiceTaskState {
         val old = runCatching { Stage.valueOf(saved.optString("stage")) }.getOrDefault(Stage.CONVERSATION)
         val stage = if(old in setOf(Stage.EXECUTING,Stage.SUSPENDED,Stage.AWAITING_INPUT)) Stage.RECOVERY_REQUIRED else old
         val arr = saved.optJSONArray("instructions") ?: JSONArray()
-        val restored = Context(stage,(0 until arr.length()).map { arr.getString(it) },saved.optString("taskId"),saved.optString("result"),false)
+        val instructions=(0 until arr.length()).map { arr.getString(it) }
+        val ops=saved.optJSONArray("operations") ?: JSONArray()
+        val operations=runCatching {
+            (0 until ops.length()).map { i ->
+                val op=ops.getJSONObject(i)
+                val deps=op.optJSONArray("dependsOn") ?: JSONArray()
+                StructuredTaskPlan.Operation(op.getString("id"),op.getString("instruction"),op.getInt("sourceIndex"),(0 until deps.length()).map{deps.getString(it)})
+            }.also { if(it.isNotEmpty()) StructuredTaskPlan.validate(StructuredTaskPlan.Plan(it),instructions.size) }
+        }.getOrDefault(emptyList())
+        val restored = Context(stage,instructions,saved.optString("taskId"),saved.optString("result"),false,operations)
         save(restored)
         return restored
     }
@@ -28,6 +38,7 @@ object VoiceTaskState {
         val out=f.startWrite()
         try {
             out.write(JSONObject().put("stage",value.stage.name).put("instructions",JSONArray(value.instructions))
+                .put("operations",JSONArray().apply { value.operations.forEach { op -> put(JSONObject().put("id",op.id).put("instruction",op.instruction).put("sourceIndex",op.sourceIndex).put("dependsOn",JSONArray(op.dependsOn))) } })
                 .put("taskId",value.taskId).put("result",value.result).put("planningActive",value.planningActive)
                 .toString().toByteArray(Charsets.UTF_8))
             f.finishWrite(out)
