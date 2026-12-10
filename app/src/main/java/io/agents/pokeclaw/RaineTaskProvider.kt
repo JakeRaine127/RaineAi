@@ -13,6 +13,9 @@ import io.agents.pokeclaw.utils.KVUtils
 import java.util.UUID
 import io.agents.pokeclaw.agent.TaskJournal
 import org.json.JSONObject
+import io.agents.pokeclaw.agent.VoiceIntentRouter
+import io.agents.pokeclaw.agent.llm.VoiceChat
+import java.util.concurrent.Executors
 
 class RaineTaskProvider : ContentProvider() {
     companion object {
@@ -21,6 +24,8 @@ class RaineTaskProvider : ContentProvider() {
         private var state = "idle"
         private var detail = ""
         private var restored = false
+        private var mode = VoiceIntentRouter.Mode.AUTOMATION
+        private val chatExecutor = Executors.newSingleThreadExecutor()
         private val terminal = setOf("completed", "failed", "cancelled")
     }
     override fun onCreate() = true
@@ -30,12 +35,13 @@ class RaineTaskProvider : ContentProvider() {
         if (c.packageManager.checkSignatures(Binder.getCallingUid(), android.os.Process.myUid()) != PackageManager.SIGNATURE_MATCH)
             throw SecurityException("Raine AI signing certificate mismatch")
         fun failure(message: String) = Bundle().apply { putBoolean("ok",false); putString("error",message) }
-        fun snapshot() = Bundle().apply { putBoolean("ok",true); putString("taskId",taskId); putString("state",state); putString("message",detail) }
+        fun snapshot() = Bundle().apply { putBoolean("ok",true); putString("taskId",taskId); putString("state",state); putString("message",detail); putString("mode",mode.name.lowercase()) }
         synchronized(lock) {
             if(!restored) {
                 restored=true
                 TaskJournal.read()?.let { saved ->
                     taskId=saved.optString("id")
+                    mode=if(saved.optString("mode")=="CHAT") VoiceIntentRouter.Mode.CHAT else VoiceIntentRouter.Mode.AUTOMATION
                     state=saved.optString("state","idle")
                     detail=saved.optString("detail")
                     if(state !in terminal && state!="idle") {
@@ -61,6 +67,9 @@ class RaineTaskProvider : ContentProvider() {
                 if(state=="recovery_required") {
                     if(method=="cancelTask") { state="cancelled"; detail="Saved task discarded"; persist(); return snapshot() }
                     return failure("Live engine lost. Review saved task before starting a replacement; automatic replay disabled.")
+                }
+                if(mode==VoiceIntentRouter.Mode.CHAT) {
+                    return failure("A conversational reply is generating; no phone actions are running. Wait for it to finish.")
                 }
                 val id = taskId
                 when(method) {
@@ -90,7 +99,8 @@ class RaineTaskProvider : ContentProvider() {
             if (state in setOf("queued","running","pausing","paused","cancelling","recovery_required") || appViewModel.taskOrchestrator.externalEngineBusy()) return failure("Another AI task is running")
             val id = "raine_voice_" + UUID.randomUUID().toString()
             taskId=id; state="queued"; detail="Waiting for local model"
-            TaskJournal.write(JSONObject().put("id",id).put("prompt",text).put("state",state).put("detail",detail).put("createdAt",System.currentTimeMillis()))
+            mode=VoiceIntentRouter.route(text)
+            TaskJournal.write(JSONObject().put("id",id).put("prompt",text).put("mode",mode.name).put("state",state).put("detail",detail).put("createdAt",System.currentTimeMillis()))
             Handler(Looper.getMainLooper()).post {
                 fun update(next: String, message: String) = synchronized(lock) {
                     if (taskId == id && state !in terminal) {
@@ -103,6 +113,17 @@ class RaineTaskProvider : ContentProvider() {
                     if (synchronized(lock) { taskId!=id || state!="queued" }) return@post
                     if (appViewModel.taskOrchestrator.externalEngineBusy()) { update("failed","Another AI task is running"); return@post }
                     if (KVUtils.getLlmProvider() != "LOCAL") { update("failed","Local model required"); return@post }
+                    if(mode==VoiceIntentRouter.Mode.CHAT) {
+                        // Release the native chat UI's idle conversation before using shared engine.
+                        appViewModel.onBeforeTask?.invoke()
+                        update("running","Generating reply")
+                        val config=appViewModel.getAgentConfig()
+                        chatExecutor.submit {
+                            try { update("completed",VoiceChat.answer(config,text)) }
+                            catch(e:Exception) { update("failed",e.message ?: "Unable to generate reply") }
+                        }
+                        return@post
+                    }
                     update("running","Running local task")
                     appViewModel.startTask(text,id) { event ->
                         when(event) {
