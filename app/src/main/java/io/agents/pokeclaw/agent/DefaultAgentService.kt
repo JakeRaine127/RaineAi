@@ -225,6 +225,7 @@ class DefaultAgentService : AgentService {
                     llmClient.chat(messages, toolSpecs)
                 }
             } catch (e: Exception) {
+                if(e is io.agents.pokeclaw.agent.llm.InvalidToolOutput) throw e
                 lastException = e
                 val msg = e.message ?: ""
                 // Do not retry on token exhaustion or auth failure
@@ -542,13 +543,12 @@ class DefaultAgentService : AgentService {
 
                 // Parse parameters
                 val mapType = object : TypeToken<Map<String, Any>>() {}.type
-                var params: Map<String, Any>? = try {
-                    GSON.fromJson(toolArgs, mapType)
-                } catch (e: Exception) {
-                    XLog.w(TAG, "Failed to parse tool args for $toolName: $toolArgs", e)
-                    HashMap()
-                }
-                if (params == null) params = HashMap()
+                if(toolSpecs.none { it.name()==toolName } || ToolRegistry.getInstance().getTool(toolName)==null)
+                    throw io.agents.pokeclaw.agent.llm.InvalidToolOutput()
+                val params: Map<String, Any> = try {
+                    io.agents.pokeclaw.agent.llm.ToolOutputGuard.objectFrom(toolArgs)
+                    GSON.fromJson<Map<String,Any>>(toolArgs,mapType) ?: throw io.agents.pokeclaw.agent.llm.InvalidToolOutput()
+                } catch(e: Exception) { throw io.agents.pokeclaw.agent.llm.InvalidToolOutput() }
 
                 val journalId = ClawApplication.appViewModelInstance.inProgressTaskMessageId
                 awaitPermission()

@@ -202,7 +202,7 @@ class LocalLlmClient(private val config: AgentConfig) : LlmClient {
         }
 
         processedMessageCount = messages.size
-        return parseResponse(lastResponse)
+        return parseResponse(lastResponse,toolSpecs)
     }
 
     override fun chatStreaming(
@@ -228,285 +228,29 @@ class LocalLlmClient(private val config: AgentConfig) : LlmClient {
      *
      * Or it may be plain text (thinking + final answer).
      */
-    private fun parseResponse(response: Any?): LlmResponse {
-        // Check for native LiteRT-LM Message with structured tool calls
-        if (response is com.google.ai.edge.litertlm.Message) {
-            val nativeToolCalls = response.toolCalls
-            if (!nativeToolCalls.isNullOrEmpty()) {
-                val converted = nativeToolCalls.mapNotNull { tc ->
-                    try {
-                        ToolExecutionRequest.builder()
-                            .id("native_${System.currentTimeMillis()}")
-                            .name(tc.name)
-                            .arguments(GSON.toJson(tc.arguments))
-                            .build()
-                    } catch (e: Exception) {
-                        XLog.w(TAG, "Failed to convert native ToolCall: ${tc.name}", e)
-                        null
-                    }
-                }
-                if (converted.isNotEmpty()) {
-                    XLog.i(TAG, "parseResponse: ${converted.size} native tool calls from SDK")
-                    val text = response.contents?.toString()?.trim()?.ifEmpty { null }
-                    return LlmResponse(text = text, toolExecutionRequests = converted)
-                }
-            }
+    private fun parseResponse(response: Any?, toolSpecs: List<ToolSpecification>): LlmResponse {
+        val allowed=toolSpecs.associateBy { it.name() }
+        fun validated(name:String,args:com.google.gson.JsonObject): ToolExecutionRequest {
+            val spec=allowed[name] ?: throw InvalidToolOutput()
+            val schema=spec.parameters()
+            val required=schema?.required().orEmpty()
+            val properties=schema?.properties().orEmpty()
+            if(!required.all { args.has(it) && !args.get(it).isJsonNull }) throw InvalidToolOutput()
+            if(!args.keySet().all { properties.containsKey(it) }) throw InvalidToolOutput()
+            return ToolExecutionRequest.builder()
+                .id("local_"+java.util.UUID.randomUUID().toString())
+                .name(name).arguments(GSON.toJson(args)).build()
         }
-
-        val responseText = response?.toString() ?: ""
-
-        // Fallback: extract tool calls from text (for prompt-based tool calling)
-        val toolCalls = extractToolCalls(responseText)
-
-        if (toolCalls.isNotEmpty()) {
-            // Remove all tool call markup from text to extract the thinking portion
-            val thinkingText = responseText
-                .replace(TOOL_CALL_PATTERN, "")
-                .replace(GEMMA4_NATIVE_PATTERN, "")
-                .replace(TOOL_CALL_BLOCK_PATTERN, "")
-                .trim()
-                .ifEmpty { null }
-
-            return LlmResponse(
-                text = thinkingText,
-                toolExecutionRequests = toolCalls
-            )
+        if(response is com.google.ai.edge.litertlm.Message && !response.toolCalls.isNullOrEmpty()) {
+            if(response.toolCalls.size!=1) throw InvalidToolOutput()
+            val calls=response.toolCalls.map { validated(it.name,ToolOutputGuard.objectFrom(GSON.toJson(it.arguments))) }
+            // Never expose the model's internal tool markup as user-facing text.
+            return LlmResponse(text=null,toolExecutionRequests=calls)
         }
-
-        return LlmResponse(
-            text = responseText,
-            toolExecutionRequests = emptyList()
-        )
-    }
-
-    /**
-     * Extract tool calls from model output.
-     *
-     * Gemma 4 uses special tokens for function calling. The format may be:
-     * - <tool_call>{"name":"tap","arguments":{"x":100,"y":200}}</tool_call>
-     * - ```tool_call\n{"name":"tap","arguments":{"x":100,"y":200}}\n```
-     * - Or JSON objects with "name" and "arguments" fields
-     *
-     * This parser tries multiple patterns.
-     */
-    private fun extractToolCalls(text: String): List<ToolExecutionRequest> {
-        val calls = mutableListOf<ToolExecutionRequest>()
-
-        // Pattern 1: Standard <tool_call>{"name":...,"arguments":{...}}</tool_call>
-        // Also handles: <tool_call>tool_name{"key":"value",...}</tool_call>
-        TOOL_CALL_PATTERN.findAll(text).forEach { match ->
-            val content = match.groupValues[1].trim()
-            if (content.startsWith("{")) {
-                // Standard JSON format
-                parseToolCallJson(content)?.let { calls.add(it) }
-            } else {
-                // tool_name{...} format — extract name and treat rest as arguments
-                val nameEnd = content.indexOf('{')
-                if (nameEnd > 0) {
-                    val name = content.substring(0, nameEnd).trim()
-                    val argsJson = content.substring(nameEnd)
-                    // Parse the JSON as arguments directly
-                    try {
-                        var fixed = argsJson
-                        val open = fixed.count { it == '{' }
-                        val close = fixed.count { it == '}' }
-                        repeat(open - close) { fixed += "}" }
-                        val args = GSON.fromJson(fixed, Map::class.java) as Map<*, *>
-                        val argsStr = GSON.toJson(args)
-                        XLog.d(TAG, "extractToolCalls: parsed name=$name args=$argsStr from tool_name{} format")
-                        calls.add(ToolExecutionRequest.builder()
-                            .id("local_${System.currentTimeMillis()}")
-                            .name(name)
-                            .arguments(argsStr)
-                            .build())
-                    } catch (e: Exception) {
-                        XLog.w(TAG, "extractToolCalls: failed to parse tool_name{} format: $content", e)
-                    }
-                }
-            }
-        }
-        if (calls.isNotEmpty()) {
-            XLog.d(TAG, "extractToolCalls: matched ${calls.size} calls via TOOL_CALL_PATTERN")
-            return calls
-        }
-
-        // Pattern 2: Gemma 4 native token format <|tool_call>call:name{key:<|"|>value<|"|>}<tool_call|>
-        // Gemma 4 E2B may emit its built-in token format instead of plain JSON tags
-        GEMMA4_NATIVE_PATTERN.findAll(text).forEach { match ->
-            parseGemma4NativeCall(match.groupValues[1])?.let { calls.add(it) }
-        }
-        if (calls.isNotEmpty()) {
-            XLog.d(TAG, "extractToolCalls: matched ${calls.size} calls via GEMMA4_NATIVE_PATTERN")
-            return calls
-        }
-
-        // Pattern 2b: Gemma 4 native WITHOUT closing tag: <|tool_call>call:name(...)
-        val gemmaNoClose = Regex("""<\|tool_call>(call:\w+[\(\{].*)""")
-        gemmaNoClose.findAll(text).forEach { match ->
-            parseGemma4NativeCall(match.groupValues[1].trim())?.let { calls.add(it) }
-        }
-        if (calls.isNotEmpty()) {
-            XLog.d(TAG, "extractToolCalls: matched ${calls.size} calls via GEMMA4_NO_CLOSE")
-            return calls
-        }
-
-        // Pattern 3: ```tool_call\n...\n``` fenced blocks
-        TOOL_CALL_BLOCK_PATTERN.findAll(text).forEach { match ->
-            parseToolCallJson(match.groupValues[1])?.let { calls.add(it) }
-        }
-        if (calls.isNotEmpty()) {
-            XLog.d(TAG, "extractToolCalls: matched ${calls.size} calls via TOOL_CALL_BLOCK_PATTERN")
-            return calls
-        }
-
-        // Pattern 4: Legacy functioncall/function_call prefix format
-        // e.g. functioncall: {"name": "tap", "args": {"x": 100, "y": 200}}
-        FUNCTION_CALL_PATTERN.findAll(text).forEach { match ->
-            parseToolCallJson(match.groupValues[1], argsKey = "args")?.let { calls.add(it) }
-        }
-        if (calls.isNotEmpty()) {
-            XLog.d(TAG, "extractToolCalls: matched ${calls.size} calls via FUNCTION_CALL_PATTERN")
-        }
-
-        return calls
-    }
-
-    /**
-     * Parse Gemma 4's native token format into a ToolExecutionRequest.
-     *
-     * Gemma 4 emits: call:tool_name{key:<|"|>value<|"|>,key2:<|"|>value2<|"|>}
-     * The <|"|> tokens are Gemma's quote markers. We strip them and reconstruct JSON.
-     *
-     * Example input: "call:tap{x:<|"|>540<|"|>,y:<|"|>960<|"|>}"
-     * Parsed as: name="tap", arguments={"x":"540","y":"960"}
-     */
-    private fun parseGemma4NativeCall(rawContent: String): ToolExecutionRequest? {
-        return try {
-            val content = rawContent.trim()
-            XLog.d(TAG, "parseGemma4NativeCall: raw=$content")
-
-            // Extract name and params — supports both call:name{...} and call:name("...")
-            val nameMatch = Regex("""^call:(\w+)[\(\{]""").find(content) ?: run {
-                return parseToolCallJson(content)
-            }
-            val name = nameMatch.groupValues[1]
-
-            // Extract params — could be {key:value} or ("value") or (key=value)
-            val openChar = content[nameMatch.range.last]
-            val closeChar = if (openChar == '{') '}' else ')'
-            val paramsStart = content.indexOf(openChar)
-            val paramsEnd = content.lastIndexOf(closeChar)
-            if (paramsStart < 0 || paramsEnd <= paramsStart) return null
-            val paramsRaw = content.substring(paramsStart + 1, paramsEnd)
-
-            // If simple string arg like ("WhatsApp"), convert to first param of tool
-            if (openChar == '(' && !paramsRaw.contains(':') && !paramsRaw.contains('=')) {
-                val cleanVal = paramsRaw.trim().removeSurrounding("\"").removeSurrounding("<|\"", "\"|>")
-                val argsJson = GSON.toJson(mapOf("app_name" to cleanVal, "package_name" to cleanVal, "text" to cleanVal, "key" to cleanVal, "summary" to cleanVal))
-                XLog.d(TAG, "parseGemma4NativeCall: name=$name simpleArg=$cleanVal args=$argsJson")
-                return ToolExecutionRequest.builder()
-                    .id("local_${System.currentTimeMillis()}")
-                    .name(name)
-                    .arguments(argsJson)
-                    .build()
-            }
-
-            // Parse key-value pairs from multiple possible formats
-            val argsMap = mutableMapOf<String, String>()
-
-            // Format 1: key:<|"|>value<|"|> (Gemma native tokens)
-            val gemmaKv = Regex("""(\w+):<\|"\|>(.*?)<\|"\|>""")
-            gemmaKv.findAll(paramsRaw).forEach { kv ->
-                argsMap[kv.groupValues[1]] = kv.groupValues[2]
-            }
-            // Format 2: key="value" or key:"value" (equals or colon with quotes)
-            val quotedKv = Regex("""(\w+)[=:]"([^"]*?)"""")
-            quotedKv.findAll(paramsRaw).forEach { kv ->
-                val key = kv.groupValues[1]
-                if (!argsMap.containsKey(key)) {
-                    argsMap[key] = kv.groupValues[2]
-                }
-            }
-            // Format 3: key:value (bare numeric/boolean)
-            val bareKv = Regex("""(\w+):([^,<}"=\s]+)""")
-            bareKv.findAll(paramsRaw).forEach { kv ->
-                val key = kv.groupValues[1]
-                if (!argsMap.containsKey(key)) {
-                    argsMap[key] = kv.groupValues[2]
-                }
-            }
-
-            val argsJson = GSON.toJson(argsMap)
-            XLog.d(TAG, "parseGemma4NativeCall: name=$name args=$argsJson")
-
-            ToolExecutionRequest.builder()
-                .id("local_${System.currentTimeMillis()}")
-                .name(name)
-                .arguments(argsJson)
-                .build()
-        } catch (e: Exception) {
-            XLog.w(TAG, "parseGemma4NativeCall failed: $rawContent", e)
-            null
-        }
-    }
-
-    private fun parseToolCallJson(json: String, argsKey: String = "arguments"): ToolExecutionRequest? {
-        return try {
-            val trimmed = json.trim()
-            // Handle multiple tool calls separated by commas: {...},{...}
-            // Take only the FIRST one (one tool per turn rule)
-            // We need to find the matching closing brace for the first object
-            val firstJson = if (trimmed.startsWith("{") && trimmed.contains("},{")) {
-                // Find balanced braces for first JSON object
-                var depth = 0
-                var endIdx = 0
-                for (i in trimmed.indices) {
-                    when (trimmed[i]) {
-                        '{' -> depth++
-                        '}' -> { depth--; if (depth == 0) { endIdx = i; break } }
-                    }
-                }
-                trimmed.substring(0, endIdx + 1)
-            } else {
-                trimmed
-            }
-
-            // Fix malformed JSON from LLM
-            var fixedJson = firstJson
-            // Auto-close missing braces
-            val openBraces = fixedJson.count { it == '{' }
-            val closeBraces = fixedJson.count { it == '}' }
-            repeat(openBraces - closeBraces) { fixedJson += "}" }
-
-            val map = try {
-                GSON.fromJson(fixedJson, Map::class.java) as Map<*, *>
-            } catch (e: Exception) {
-                // Fallback: extract name and arguments with regex
-                XLog.w(TAG, "JSON parse failed, trying regex fallback: $fixedJson")
-                val nameRegex = Regex(""""name"\s*:\s*"(\w+)"""")
-                val argsRegex = Regex(""""arguments"\s*:\s*\{([^}]*)\}""")
-                val n = nameRegex.find(fixedJson)?.groupValues?.get(1) ?: return null
-                val argsRaw = argsRegex.find(fixedJson)?.groupValues?.get(1) ?: ""
-                // Parse key-value pairs from arguments
-                val argsMap = mutableMapOf<String, Any>()
-                Regex(""""(\w+)"\s*:\s*"([^"]*?)"""").findAll(argsRaw).forEach {
-                    argsMap[it.groupValues[1]] = it.groupValues[2]
-                }
-                mapOf("name" to n, "arguments" to argsMap)
-            }
-            val name = map["name"]?.toString() ?: return null
-            val args = map[argsKey]
-            val argsJson = if (args is Map<*, *>) GSON.toJson(args) else args?.toString() ?: "{}"
-
-            ToolExecutionRequest.builder()
-                .id("local_${System.currentTimeMillis()}")
-                .name(name)
-                .arguments(argsJson)
-                .build()
-        } catch (e: Exception) {
-            XLog.w(TAG, "Failed to parse tool call JSON: $json", e)
-            null
-        }
+        val text=response?.toString().orEmpty().trim()
+        val call=ToolOutputGuard.parseText(text)
+        if(call!=null) return LlmResponse(text=null,toolExecutionRequests=listOf(validated(call.name,call.arguments)))
+        return LlmResponse(text=text,toolExecutionRequests=emptyList())
     }
 
     override fun close() {

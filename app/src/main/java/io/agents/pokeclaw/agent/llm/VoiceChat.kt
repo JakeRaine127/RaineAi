@@ -16,7 +16,6 @@ import io.agents.pokeclaw.utils.XLog
 /** Native LiteRT streaming, no automation tools. Snapshots contain accumulated reply text. */
 object VoiceChat {
     private const val PROMPT = "You are Raine AI, a helpful conversational assistant. Answer directly in natural language. Never output function calls, tool calls, control tokens or finish commands. You cannot operate the phone in this conversation. Be concise unless asked for detail."
-    private val invalid = listOf("<|tool_call", "<tool_call", "finish(")
     private var session: Conversation? = null
     private var sessionEngine: Engine? = null
     private var sessionPath = ""
@@ -103,15 +102,13 @@ object VoiceChat {
                         if(rejected || failure!=null)return
                         buffer.append(message.contents.toString())
                         val accumulated=buffer.toString()
-                        if(!message.toolCalls.isNullOrEmpty() || invalid.any { accumulated.contains(it,true) }) {
+                        if(!message.toolCalls.isNullOrEmpty() || ToolOutputGuard.hasControl(accumulated)) {
                             rejected=true
                             onPartial("")
                             return
                         }
                         // Hold back suffixes that may be the start of a control marker.
-                        val tail=invalid.flatMap { marker -> (1 until marker.length).map { marker.substring(0,it) } }
-                            .filter { accumulated.endsWith(it,true) }.maxOfOrNull { it.length } ?: 0
-                        onPartial(accumulated.dropLast(tail).take(8000))
+                        onPartial(ToolOutputGuard.safePartial(accumulated).take(8000))
                     }
                 }
                 override fun onDone() { done.countDown() }
