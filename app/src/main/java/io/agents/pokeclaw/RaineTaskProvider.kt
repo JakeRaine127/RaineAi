@@ -15,6 +15,7 @@ import io.agents.pokeclaw.agent.TaskJournal
 import org.json.JSONObject
 import io.agents.pokeclaw.agent.VoiceIntentRouter
 import io.agents.pokeclaw.agent.VoiceTaskState
+import io.agents.pokeclaw.agent.VoiceMemory
 import io.agents.pokeclaw.agent.TaskPlanEditor
 import io.agents.pokeclaw.agent.StructuredTaskPlan
 import io.agents.pokeclaw.agent.OperationQueue
@@ -61,6 +62,11 @@ class RaineTaskProvider : ContentProvider() {
                 }
             }
             fun persist() { TaskJournal.update(activeExecutionId.ifBlank{taskId}) { it.put("state",state).put("detail",detail) }; if(mode==VoiceIntentRouter.Mode.AUTOMATION) VoiceTaskState.execution(taskId,state,detail) }
+            if(method=="clearConversationMemory") {
+                if(state in setOf("queued","running","pausing","paused","cancelling"))return failure("Wait for the active request to finish")
+                if(!VoiceChat.clearMemory())return failure("Conversation is busy")
+                return Bundle().apply{putBoolean("ok",true)}
+            }
             if(method=="getContext") return snapshot().apply { putStringArrayList("instructions",ArrayList(VoiceTaskState.get().instructions)); putString("queue",org.json.JSONArray().apply { VoiceTaskState.get().queue.forEach { e -> put(JSONObject().put("operationId",e.operationId).put("status",e.status.name.lowercase()).put("result",e.result)) } }.toString()); putString("operations",org.json.JSONArray().apply { VoiceTaskState.get().operations.forEach { op -> put(JSONObject().put("id",op.id).put("instruction",op.instruction).put("sourceIndex",op.sourceIndex).put("dependsOn",org.json.JSONArray(op.dependsOn))) } }.toString()) }
             if(method=="getRecoveryRecord") {
                 if(arg!=taskId || taskId.isBlank()) return failure("Task unavailable")
@@ -122,6 +128,10 @@ class RaineTaskProvider : ContentProvider() {
                 state="completed";detail=message
                 // Planning acknowledgements must not overwrite execution recovery records.
                 return snapshot()
+            }
+            if(input.trim().trimEnd('.','!','?').equals("clear conversation memory",true)) {
+                if(!VoiceChat.clearMemory())return failure("Conversation is busy")
+                return acknowledge("Conversation memory cleared. Saved task context is unchanged.")
             }
             var text=decision.text
             val id="raine_voice_"+UUID.randomUUID().toString()
@@ -200,7 +210,7 @@ class RaineTaskProvider : ContentProvider() {
                         val config=appViewModel.getAgentConfig()
                         chatExecutor.submit {
                             try {
-                                val finalReply=VoiceChat.answer(config,text) { partial ->
+                                val finalReply=VoiceChat.answer(config,text,VoiceMemory.taskContext(context)) { partial ->
                                     // Do not write to the recovery journal for every token.
                                     synchronized(lock) {
                                         if(taskId==id && state=="running") detail=partial
