@@ -8,6 +8,25 @@ import org.json.JSONObject
 object GuardianDirectClient {
     data class Result(val status:OperationQueue.Status,val message:String)
     private val uri=Uri.parse("content://com.raine.guardian.control")
+    private fun liveWorkers():JSONObject? = try {
+        val r=ClawApplication.instance.contentResolver.call(uri,"getLiveWorkers",null,null)
+        if(r?.getBoolean("ok")==true)JSONObject(r.getString("json").orEmpty()).optJSONObject("workers") else null
+    }catch(_:Exception){null}
+    private fun verify(req:GuardianDirectRoute.Request,before:JSONObject,after:JSONObject):Boolean {
+        val names=if(req.method=="restartAllWorkers")listOf("discovery","audit","market") else listOfNotNull(req.argument)
+        return names.isNotEmpty()&&names.all{name->
+            val old=before.optJSONObject(name) ?: return@all false
+            val now=after.optJSONObject(name) ?: return@all false
+            val state=now.optString("state")
+            val fresh=now.optDouble("heartbeatAgeSeconds",Double.NaN) in 0.0..30.0
+            when(req.method){
+                "stopWorker" -> state=="disabled" && now.isNull("heartbeatAgeSeconds")
+                "startWorker" -> state=="online"&&fresh
+                "restartWorker","restartAllWorkers" -> if(old.optString("state")=="disabled")req.method=="restartAllWorkers"&&state=="disabled" else state=="online"&&fresh&&now.optInt("starts",-1)>old.optInt("starts",Int.MAX_VALUE)
+                else -> false
+            }
+        }
+    }
     fun execute(req:GuardianDirectRoute.Request):Result {
         var invoked=false
         return try {
@@ -19,6 +38,7 @@ object GuardianDirectClient {
                 val available=(0 until entries.length()).any { i -> val e=entries.getJSONObject(i);e.optString("id")==req.argument&&e.optBoolean("available") }
                 if(!available)return Result(OperationQueue.Status.FAILED,"Guardian capability unavailable: "+req.argument)
             }
+            val before=if(req.mutation)liveWorkers() ?: return Result(OperationQueue.Status.FAILED,"Cannot verify worker state before execution; Guardian live health required") else null
             invoked=true
             val reply=resolver.call(uri,req.method,req.argument,Bundle().apply{putString("json","{}")})
             if(reply==null)return Result(if(req.mutation)OperationQueue.Status.UNKNOWN else OperationQueue.Status.FAILED,"Guardian returned no response")
@@ -27,7 +47,16 @@ object GuardianDirectClient {
             if(reply.getInt("apiVersion")!=1)return Result(if(req.mutation)OperationQueue.Status.UNKNOWN else OperationQueue.Status.FAILED,"Unsupported Guardian API version")
             val data=JSONObject(raw)
             if(req.method=="getWorkers" && !data.optBoolean("snapshotFresh"))return Result(OperationQueue.Status.FAILED,"Guardian worker status is stale; no current worker health confirmed")
-            Result(OperationQueue.Status.COMPLETED,(if(req.mutation)"Guardian acknowledged request; health not independently verified. " else "Guardian result: ")+data.toString())
+            if(req.mutation&&before!=null){
+                val deadline=android.os.SystemClock.elapsedRealtime()+75000L
+                do{
+                    val after=liveWorkers()
+                    if(after!=null&&verify(req,before,after))return Result(OperationQueue.Status.COMPLETED,"Verified worker postcondition: "+after.toString())
+                    Thread.sleep(1500)
+                }while(android.os.SystemClock.elapsedRealtime()<deadline)
+                return Result(OperationQueue.Status.UNKNOWN,"Guardian acknowledged command but postcondition was not verified. No retry performed.")
+            }
+            Result(OperationQueue.Status.COMPLETED,"Guardian result: "+data.toString())
         }catch(e:Exception){
             Result(if(invoked&&req.mutation)OperationQueue.Status.UNKNOWN else OperationQueue.Status.FAILED,"Guardian call failed: "+(e.message?:e.javaClass.simpleName))
         }

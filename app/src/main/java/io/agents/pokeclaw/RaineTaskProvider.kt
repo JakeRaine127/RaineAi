@@ -65,6 +65,7 @@ class RaineTaskProvider : ContentProvider() {
                     }
                 }
             }
+            if(VoiceTaskState.get().stage==Stage.RECOVERY_REQUIRED && state=="idle"){taskId=VoiceTaskState.get().taskId;mode=VoiceIntentRouter.Mode.AUTOMATION;state="recovery_required";detail="Saved execution requires review; no automatic replay."}
             fun persist() { TaskJournal.update(activeExecutionId.ifBlank{taskId}) { it.put("state",state).put("detail",detail) }; if(mode==VoiceIntentRouter.Mode.AUTOMATION) VoiceTaskState.execution(taskId,state,detail) }
             if(method=="clearConversationMemory") {
                 if(state in setOf("queued","running","pausing","paused","cancelling"))return failure("Wait for the active request to finish")
@@ -74,7 +75,7 @@ class RaineTaskProvider : ContentProvider() {
             if(method=="getContext") return snapshot().apply { putStringArrayList("instructions",ArrayList(VoiceTaskState.get().instructions)); putString("queue",org.json.JSONArray().apply { VoiceTaskState.get().queue.forEach { e -> put(JSONObject().put("operationId",e.operationId).put("status",e.status.name.lowercase()).put("result",e.result)) } }.toString()); putString("operations",org.json.JSONArray().apply { VoiceTaskState.get().operations.forEach { op -> put(JSONObject().put("id",op.id).put("instruction",op.instruction).put("sourceIndex",op.sourceIndex).put("dependsOn",org.json.JSONArray(op.dependsOn))) } }.toString()) }
             if(method=="getRecoveryRecord") {
                 if(arg!=taskId || taskId.isBlank()) return failure("Task unavailable")
-                return snapshot().apply { putString("recovery",TaskJournal.read()?.toString()) }
+                return snapshot().apply { putString("recovery",TaskJournal.read()?.toString());putString("queueSummary",OperationQueue.summary(VoiceTaskState.get().queue)) }
             }
             if (method == "getTask") {
                 if (arg != taskId || taskId.isBlank()) return failure("Task unavailable")
@@ -85,7 +86,7 @@ class RaineTaskProvider : ContentProvider() {
                 if (arg != taskId || taskId.isBlank()) return failure("Task unavailable")
                 if (state in terminal) return snapshot()
                 if(state=="recovery_required") {
-                    if(method=="cancelTask") { state="cancelled"; detail="Saved task discarded"; persist(); return snapshot() }
+                    if(method=="cancelTask") { val saved=VoiceTaskState.get(); VoiceTaskState.save(saved.copy(stage=Stage.CANCELLED,queue=OperationQueue.stop(saved.queue),planningActive=false)); state="cancelled"; detail="Saved task discarded; uncertain operations retained in record"; persist(); return snapshot() }
                     return failure("Live engine lost. Review saved task before starting a replacement; automatic replay disabled.")
                 }
                 if(mode==VoiceIntentRouter.Mode.CHAT) {
@@ -130,7 +131,14 @@ class RaineTaskProvider : ContentProvider() {
             val input = extras?.getString("text")?.trim().orEmpty()
             if (input.isEmpty() || input.length > 4000) return failure("Invalid task")
             if (!KVUtils.hasLlmConfig() || KVUtils.getLlmProvider() != "LOCAL") return failure("Configure the on-device model in Raine AI first")
-            if (state in setOf("queued","running","pausing","paused","cancelling","recovery_required") || appViewModel.taskOrchestrator.externalEngineBusy()) return failure("Another AI task is running")
+            if(state=="recovery_required"){
+                when(input.trim().trimEnd('.','!','?').lowercase(java.util.Locale.ROOT)){
+                    "task status","show task plan","review recovery" -> return snapshot().apply { putString("message","Recovery required. No actions replayed.\n"+OperationQueue.summary(VoiceTaskState.get().queue)+"\nSay discard task to abandon the remaining work.") }
+                    "discard task","cancel task" -> {val saved=VoiceTaskState.get();VoiceTaskState.save(saved.copy(stage=Stage.CANCELLED,queue=OperationQueue.stop(saved.queue),planningActive=false));state="cancelled";detail="Saved task discarded. Uncertain outcomes retained.";persist();return snapshot()}
+                    else -> return failure("Review recovery or discard task before continuing")
+                }
+            }
+            if (state in setOf("queued","running","pausing","paused","cancelling") || appViewModel.taskOrchestrator.externalEngineBusy()) return failure("Another AI task is running")
             val context=VoiceTaskState.get()
             val decision=VoicePlanningCommands.decide(input,context.planningActive)
             fun acknowledge(message:String):Bundle {
@@ -279,6 +287,7 @@ class RaineTaskProvider : ContentProvider() {
                                             TaskJournal.update(executionId){it.put("state",result.status.name.lowercase()).put("detail",result.message)}
                                             guardianInFlight=false;activeExecutionId=""
                                             if(cancelling)update("cancelled",OperationQueue.summary(queue))
+                                            else if(result.status==Status.UNKNOWN){update("failed",OperationQueue.summary(queue));state="recovery_required";VoiceTaskState.execution(id,state,detail)}
                                             else if(result.status!=Status.COMPLETED)update("failed",OperationQueue.summary(queue))
                                             else if(queue.all{it.status==Status.COMPLETED})update("completed",OperationQueue.summary(queue))
                                             else {

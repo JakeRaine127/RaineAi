@@ -26,5 +26,7 @@ object OperationQueue {
     }
     fun stop(entries:List<Entry>):List<Entry> = entries.map{if(it.status==Status.PENDING)it.copy(status=Status.CANCELLED)else it}
     fun recover(entries:List<Entry>):List<Entry> = entries.map{if(it.status==Status.RUNNING)it.copy(status=Status.UNKNOWN,result="Execution interrupted; outcome not verified")else it}
+    /** Only explicitly reviewed, never-dispatched entries may resume. */
+    fun canResume(entries:List<Entry>):Boolean=entries.isNotEmpty()&&entries.any{it.status==Status.PENDING}&&entries.all{it.status==Status.PENDING||it.status==Status.COMPLETED}
     fun summary(entries:List<Entry>):String=entries.joinToString("\n"){e->e.operationId+": "+e.status.name.lowercase()+(if(e.result.isBlank())"" else " — "+e.result)}.take(8000)
 }
