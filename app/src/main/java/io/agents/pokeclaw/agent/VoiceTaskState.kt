@@ -11,7 +11,7 @@ object VoiceTaskState {
     enum class Stage { CONVERSATION, PLANNING, EXECUTING, SUSPENDED, AWAITING_INPUT, COMPLETED, FAILED, CANCELLED, RECOVERY_REQUIRED }
     data class Context(val stage: Stage = Stage.CONVERSATION, val instructions: List<String> = emptyList(),
         val taskId: String = "", val result: String = "", val planningActive: Boolean = false,
-        val operations: List<StructuredTaskPlan.Operation> = emptyList())
+        val operations: List<StructuredTaskPlan.Operation> = emptyList(), val queue: List<OperationQueue.Entry> = emptyList())
     private fun file() = AtomicFile(File(ClawApplication.instance.filesDir,"voice-context.json"))
     private var current: Context? = null
     @Synchronized fun get(): Context {
@@ -29,7 +29,9 @@ object VoiceTaskState {
                 StructuredTaskPlan.Operation(op.getString("id"),op.getString("instruction"),op.getInt("sourceIndex"),(0 until deps.length()).map{deps.getString(it)})
             }.also { if(it.isNotEmpty()) StructuredTaskPlan.validate(StructuredTaskPlan.Plan(it),instructions.size) }
         }.getOrDefault(emptyList())
-        val restored = Context(stage,instructions,saved.optString("taskId"),saved.optString("result"),false,operations)
+        val q=saved.optJSONArray("queue") ?: JSONArray()
+        val entries=runCatching { (0 until q.length()).map { i -> val e=q.getJSONObject(i); OperationQueue.Entry(e.getString("operationId"),OperationQueue.Status.valueOf(e.getString("status")),e.optString("result"),e.optString("executionId")) } }.getOrDefault(emptyList())
+        val restored = Context(stage,instructions,saved.optString("taskId"),saved.optString("result"),false,operations,OperationQueue.recover(entries))
         save(restored)
         return restored
     }
@@ -39,6 +41,7 @@ object VoiceTaskState {
         try {
             out.write(JSONObject().put("stage",value.stage.name).put("instructions",JSONArray(value.instructions))
                 .put("operations",JSONArray().apply { value.operations.forEach { op -> put(JSONObject().put("id",op.id).put("instruction",op.instruction).put("sourceIndex",op.sourceIndex).put("dependsOn",JSONArray(op.dependsOn))) } })
+                .put("queue",JSONArray().apply { value.queue.forEach { e -> put(JSONObject().put("operationId",e.operationId).put("status",e.status.name).put("result",e.result).put("executionId",e.executionId)) } })
                 .put("taskId",value.taskId).put("result",value.result).put("planningActive",value.planningActive)
                 .toString().toByteArray(Charsets.UTF_8))
             f.finishWrite(out)

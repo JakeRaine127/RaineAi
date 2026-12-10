@@ -16,6 +16,8 @@ import org.json.JSONObject
 import io.agents.pokeclaw.agent.VoiceIntentRouter
 import io.agents.pokeclaw.agent.VoiceTaskState
 import io.agents.pokeclaw.agent.StructuredTaskPlan
+import io.agents.pokeclaw.agent.OperationQueue
+import io.agents.pokeclaw.agent.OperationQueue.Status
 import io.agents.pokeclaw.agent.VoicePlanningCommands
 import io.agents.pokeclaw.agent.VoiceTaskState.Stage
 import io.agents.pokeclaw.agent.VoicePlanningCommands.Action
@@ -30,6 +32,7 @@ class RaineTaskProvider : ContentProvider() {
         private var detail = ""
         private var restored = false
         private var mode = VoiceIntentRouter.Mode.CHAT
+        private var activeExecutionId = ""
         private val chatExecutor = Executors.newSingleThreadExecutor()
         private val terminal = setOf("completed", "failed", "cancelled")
     }
@@ -45,26 +48,26 @@ class RaineTaskProvider : ContentProvider() {
             if(!restored) {
                 restored=true
                 TaskJournal.read()?.let { saved ->
-                    taskId=saved.optString("id")
+                    taskId=saved.optString("parentId").ifBlank{saved.optString("id")}
                     mode=if(saved.optString("mode")=="CHAT") VoiceIntentRouter.Mode.CHAT else VoiceIntentRouter.Mode.AUTOMATION
                     state=saved.optString("state","idle")
                     detail=saved.optString("detail")
-                    if(state !in terminal && state!="idle") {
+                    if((state !in terminal && state!="idle") || VoiceTaskState.get().stage==Stage.RECOVERY_REQUIRED) {
                         state="recovery_required"
                         detail="Previous task saved, but live engine was lost. Review recovery record; no automatic replay."
-                        TaskJournal.update(taskId) { it.put("state",state).put("detail",detail) }
+                        TaskJournal.update(saved.optString("id")) { it.put("state",state).put("detail",detail) }
                     }
                 }
             }
-            fun persist() { TaskJournal.update(taskId) { it.put("state",state).put("detail",detail) }; if(mode==VoiceIntentRouter.Mode.AUTOMATION) VoiceTaskState.execution(taskId,state,detail) }
-            if(method=="getContext") return snapshot().apply { putStringArrayList("instructions",ArrayList(VoiceTaskState.get().instructions)); putString("operations",org.json.JSONArray().apply { VoiceTaskState.get().operations.forEach { op -> put(JSONObject().put("id",op.id).put("instruction",op.instruction).put("sourceIndex",op.sourceIndex).put("dependsOn",org.json.JSONArray(op.dependsOn))) } }.toString()) }
+            fun persist() { TaskJournal.update(activeExecutionId.ifBlank{taskId}) { it.put("state",state).put("detail",detail) }; if(mode==VoiceIntentRouter.Mode.AUTOMATION) VoiceTaskState.execution(taskId,state,detail) }
+            if(method=="getContext") return snapshot().apply { putStringArrayList("instructions",ArrayList(VoiceTaskState.get().instructions)); putString("queue",org.json.JSONArray().apply { VoiceTaskState.get().queue.forEach { e -> put(JSONObject().put("operationId",e.operationId).put("status",e.status.name.lowercase()).put("result",e.result)) } }.toString()); putString("operations",org.json.JSONArray().apply { VoiceTaskState.get().operations.forEach { op -> put(JSONObject().put("id",op.id).put("instruction",op.instruction).put("sourceIndex",op.sourceIndex).put("dependsOn",org.json.JSONArray(op.dependsOn))) } }.toString()) }
             if(method=="getRecoveryRecord") {
                 if(arg!=taskId || taskId.isBlank()) return failure("Task unavailable")
                 return snapshot().apply { putString("recovery",TaskJournal.read()?.toString()) }
             }
             if (method == "getTask") {
                 if (arg != taskId || taskId.isBlank()) return failure("Task unavailable")
-                if(state=="pausing" && appViewModel.taskOrchestrator.externalTaskPaused(taskId)) { state="paused"; detail="Task suspended; context retained"; persist() }
+                if(state=="pausing" && appViewModel.taskOrchestrator.externalTaskPaused(activeExecutionId.ifBlank{taskId})) { state="paused"; detail="Task suspended; context retained"; persist() }
                 return snapshot()
             }
             if (method in setOf("interruptTask","resumeTask","cancelTask")) {
@@ -77,7 +80,14 @@ class RaineTaskProvider : ContentProvider() {
                 if(mode==VoiceIntentRouter.Mode.CHAT) {
                     return failure("A conversational reply is generating; no phone actions are running. Wait for it to finish.")
                 }
-                val id = taskId
+                val id = activeExecutionId.ifBlank{taskId}
+                if(activeExecutionId.isBlank() && state in setOf("running","queued","paused","pausing")){
+                    when(method){
+                        "interruptTask" -> {state="paused";detail="Queue paused between operations";persist();return snapshot()}
+                        "resumeTask" -> {if(state!="paused")return failure("Task is not paused");state="running";detail="Resuming queue";persist();return snapshot()}
+                        "cancelTask" -> {val ctx=VoiceTaskState.get();VoiceTaskState.save(ctx.copy(queue=OperationQueue.stop(ctx.queue)));state="cancelled";detail="Remaining operations cancelled";persist();return snapshot()}
+                    }
+                }
                 when(method) {
                     "interruptTask" -> {
                         if (state == "paused" || state == "pausing") return snapshot()
@@ -151,7 +161,7 @@ class RaineTaskProvider : ContentProvider() {
                     val plan=try { StructuredTaskPlan.build(context.instructions) } catch(e:IllegalArgumentException){ return failure(e.message ?: "Invalid plan") }
                     text=plan.executionPrompt()
                     mode=VoiceIntentRouter.Mode.AUTOMATION
-                    VoiceTaskState.save(context.copy(stage=Stage.EXECUTING,taskId=id,planningActive=false,result="",operations=plan.operations))
+                    VoiceTaskState.save(context.copy(stage=Stage.EXECUTING,taskId=id,planningActive=false,result="",operations=plan.operations,queue=OperationQueue.initialize(plan.operations)))
                 }
                 Action.CHAT -> mode=VoiceIntentRouter.Mode.CHAT
             }
@@ -190,18 +200,85 @@ class RaineTaskProvider : ContentProvider() {
                         }
                         return@post
                     }
-                    update("running","Running local task")
-                    appViewModel.startTask(text,id) { event ->
-                        when(event) {
-                            is TaskEvent.Completed -> update("completed",event.answer)
-                            is TaskEvent.Failed -> update("failed",event.error)
-                            TaskEvent.Cancelled -> update("cancelled","Task cancelled")
-                            TaskEvent.Blocked -> update("failed","Task blocked by Android")
-                            is TaskEvent.ToolAction -> update("running","Tool: "+event.toolName)
-                            is TaskEvent.Progress -> update("running",event.description)
-                            else -> Unit
+                    // Each operation owns its native execution ID. The parent ID remains stable for Launcher polling.
+                    val handler=Handler(Looper.getMainLooper())
+                    val deadline=longArrayOf(0L)
+                    lateinit var dispatch:Runnable
+                    dispatch=Runnable {
+                        synchronized(lock) {
+                            if(taskId!=id||state in terminal)return@Runnable
+                            if(state=="paused"||state=="pausing"){handler.postDelayed(dispatch,250);return@Runnable}
+                            if(state=="cancelling"){update("cancelled","Task cancelled");return@Runnable}
+                            if(appViewModel.taskOrchestrator.externalEngineBusy()){
+                                if(deadline[0]==0L)deadline[0]=android.os.SystemClock.elapsedRealtime()+15000
+                                if(android.os.SystemClock.elapsedRealtime()>deadline[0]){update("failed","Previous operation has not released the engine");return@Runnable}
+                                handler.postDelayed(dispatch,100);return@Runnable
+                            }
+                            deadline[0]=0
+                            val ctx=VoiceTaskState.get()
+                            val op=OperationQueue.next(ctx.operations,ctx.queue)
+                            if(op==null){
+                                val all=ctx.queue.all{it.status==Status.COMPLETED}
+                                update(if(all)"completed" else "failed",OperationQueue.summary(ctx.queue))
+                                return@Runnable
+                            }
+                            val executionId=id+"_"+op.id
+                            activeExecutionId=executionId
+                            VoiceTaskState.save(ctx.copy(queue=OperationQueue.start(ctx.queue,op.id,executionId)))
+                            // Journal the actual child execution ID so in-flight device actions are tracked.
+                            TaskJournal.write(JSONObject().put("id",executionId).put("parentId",id).put("prompt",op.instruction).put("mode","AUTOMATION").put("state","running").put("createdAt",System.currentTimeMillis()))
+                            update("running","Running "+op.id+": "+op.instruction)
+                            val prior=ctx.queue.filter{it.status==Status.COMPLETED}.joinToString("\n"){it.operationId+": "+it.result}.takeLast(6000)
+                            val goal="Execute only this operation: "+op.instruction+"\nPrevious operation results (context only):\n"+prior+"\nVerify the requested outcome. Do not execute subsequent operations."
+                            try {
+                            appViewModel.startTask(goal,executionId) { event ->
+                                // Always finish bookkeeping after the native callback returns to its executor.
+                                handler.post {
+                                    synchronized(lock) {
+                                        if(taskId!=id||activeExecutionId!=executionId||state in terminal)return@synchronized
+                                        val outcome=when(event){
+                                            is TaskEvent.Completed -> if(state=="cancelling") Status.CANCELLED else Status.COMPLETED
+                                            is TaskEvent.Failed -> if(state=="cancelling") Status.CANCELLED else Status.FAILED
+                                            TaskEvent.Cancelled -> Status.CANCELLED
+                                            TaskEvent.Blocked -> Status.FAILED
+                                            else -> null
+                                        }
+                                        if(outcome==null){
+                                            when(event){
+                                                is TaskEvent.ToolAction -> update("running","Tool: "+event.toolName)
+                                                is TaskEvent.Progress -> update("running",event.description)
+                                                else -> Unit
+                                            }
+                                            return@synchronized
+                                        }
+                                        val message=when(event){
+                                            is TaskEvent.Completed -> event.answer
+                                            is TaskEvent.Failed -> event.error
+                                            TaskEvent.Blocked -> "Task blocked by Android"
+                                            else -> "Operation cancelled"
+                                        }
+                                        val latest=VoiceTaskState.get()
+                                        val queue=OperationQueue.finish(latest.queue,op.id,outcome,message)
+                                        VoiceTaskState.save(latest.copy(queue=queue))
+                                        TaskJournal.update(executionId){it.put("state",outcome.name.lowercase()).put("detail",message)}
+                                        activeExecutionId=""
+                                        if(outcome!=Status.COMPLETED){update(if(outcome==Status.CANCELLED)"cancelled" else "failed",OperationQueue.summary(queue))}
+                                        else if(queue.all{it.status==Status.COMPLETED})update("completed",OperationQueue.summary(queue))
+                                        else handler.postDelayed(dispatch,100)
+                                    }
+                                }
+                            }
+                            }catch(e:Exception){
+                                val latest=VoiceTaskState.get()
+                                val queue=OperationQueue.finish(latest.queue,op.id,Status.UNKNOWN,e.message?:"Dispatch outcome unknown")
+                                VoiceTaskState.save(latest.copy(queue=queue))
+                                activeExecutionId=""
+                                update("failed",OperationQueue.summary(queue))
+                            }
                         }
                     }
+                    handler.post(dispatch)
+
                 } catch(e:Exception) { update("failed",e.message ?: "Unable to start AI") }
             }
             return snapshot()
