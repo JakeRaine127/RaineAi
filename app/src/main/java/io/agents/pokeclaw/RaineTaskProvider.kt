@@ -19,6 +19,8 @@ import io.agents.pokeclaw.agent.VoiceMemory
 import io.agents.pokeclaw.agent.TaskPlanEditor
 import io.agents.pokeclaw.agent.StructuredTaskPlan
 import io.agents.pokeclaw.agent.OperationQueue
+import io.agents.pokeclaw.agent.GuardianDirectRoute
+import io.agents.pokeclaw.agent.GuardianDirectClient
 import io.agents.pokeclaw.agent.OperationQueue.Status
 import io.agents.pokeclaw.agent.VoicePlanningCommands
 import io.agents.pokeclaw.agent.VoiceTaskState.Stage
@@ -35,6 +37,8 @@ class RaineTaskProvider : ContentProvider() {
         private var restored = false
         private var mode = VoiceIntentRouter.Mode.CHAT
         private var activeExecutionId = ""
+        private var guardianInFlight = false
+        private val guardianExecutor = Executors.newSingleThreadExecutor()
         private val chatExecutor = Executors.newSingleThreadExecutor()
         private val terminal = setOf("completed", "failed", "cancelled")
     }
@@ -88,6 +92,13 @@ class RaineTaskProvider : ContentProvider() {
                     return failure("A conversational reply is generating; no phone actions are running. Wait for it to finish.")
                 }
                 val id = activeExecutionId.ifBlank{taskId}
+                if(guardianInFlight){
+                    when(method){
+                        "interruptTask" -> {state="pausing";detail="Pausing after Guardian returns";persist();return snapshot()}
+                        "resumeTask" -> {if(state!="pausing")return failure("Task is not paused");state="running";detail="Guardian request in progress";persist();return snapshot()}
+                        "cancelTask" -> {state="cancelling";detail="Stopping queue after current Guardian request returns";persist();return snapshot()}
+                    }
+                }
                 if(activeExecutionId.isBlank() && state in setOf("running","queued","paused","pausing")){
                     when(method){
                         "interruptTask" -> {state="paused";detail="Queue paused between operations";persist();return snapshot()}
@@ -250,6 +261,35 @@ class RaineTaskProvider : ContentProvider() {
                             // Journal the actual child execution ID so in-flight device actions are tracked.
                             TaskJournal.write(JSONObject().put("id",executionId).put("parentId",id).put("prompt",op.instruction).put("mode","AUTOMATION").put("state","running").put("createdAt",System.currentTimeMillis()))
                             update("running","Running "+op.id+": "+op.instruction)
+                            val direct=GuardianDirectRoute.resolve(op.instruction)
+                            if(direct!=null){
+                                guardianInFlight=true
+                                update("running","Guardian: "+direct.method)
+                                guardianExecutor.submit {
+                                    val result=GuardianDirectClient.execute(direct)
+                                    handler.post {
+                                        synchronized(lock){
+                                            if(taskId!=id||activeExecutionId!=executionId)return@synchronized
+                                            val cancelling=state=="cancelling"
+                                            val pausing=state=="pausing"
+                                            val latest=VoiceTaskState.get()
+                                            var queue=OperationQueue.finish(latest.queue,op.id,result.status,result.message)
+                                            if(cancelling)queue=OperationQueue.stop(queue)
+                                            VoiceTaskState.save(latest.copy(queue=queue))
+                                            TaskJournal.update(executionId){it.put("state",result.status.name.lowercase()).put("detail",result.message)}
+                                            guardianInFlight=false;activeExecutionId=""
+                                            if(cancelling)update("cancelled",OperationQueue.summary(queue))
+                                            else if(result.status!=Status.COMPLETED)update("failed",OperationQueue.summary(queue))
+                                            else if(queue.all{it.status==Status.COMPLETED})update("completed",OperationQueue.summary(queue))
+                                            else {
+                                                if(pausing){state="paused";detail="Queue paused after Guardian operation";persist()}
+                                                handler.postDelayed(dispatch,100)
+                                            }
+                                        }
+                                    }
+                                }
+                                return@Runnable
+                            }
                             val prior=ctx.queue.filter{it.status==Status.COMPLETED}.joinToString("\n"){it.operationId+": "+it.result}.takeLast(6000)
                             val goal="Execute only this operation: "+op.instruction+"\nPrevious operation results (context only):\n"+prior+"\nVerify the requested outcome. Do not execute subsequent operations."
                             try {
