@@ -14,6 +14,10 @@ import java.util.UUID
 import io.agents.pokeclaw.agent.TaskJournal
 import org.json.JSONObject
 import io.agents.pokeclaw.agent.VoiceIntentRouter
+import io.agents.pokeclaw.agent.VoiceTaskState
+import io.agents.pokeclaw.agent.VoicePlanningCommands
+import io.agents.pokeclaw.agent.VoiceTaskState.Stage
+import io.agents.pokeclaw.agent.VoicePlanningCommands.Action
 import io.agents.pokeclaw.agent.llm.VoiceChat
 import java.util.concurrent.Executors
 
@@ -25,7 +29,6 @@ class RaineTaskProvider : ContentProvider() {
         private var detail = ""
         private var restored = false
         private var mode = VoiceIntentRouter.Mode.CHAT
-        private var armedUntil = 0L
         private val chatExecutor = Executors.newSingleThreadExecutor()
         private val terminal = setOf("completed", "failed", "cancelled")
     }
@@ -36,7 +39,7 @@ class RaineTaskProvider : ContentProvider() {
         if (c.packageManager.checkSignatures(Binder.getCallingUid(), android.os.Process.myUid()) != PackageManager.SIGNATURE_MATCH)
             throw SecurityException("Raine AI signing certificate mismatch")
         fun failure(message: String) = Bundle().apply { putBoolean("ok",false); putString("error",message) }
-        fun snapshot() = Bundle().apply { putBoolean("ok",true); putString("taskId",taskId); putString("state",state); putString("message",detail); putString("mode",mode.name.lowercase()) }
+        fun snapshot() = Bundle().apply { putBoolean("ok",true); putString("taskId",taskId); putString("state",state); putString("message",detail); putString("mode",mode.name.lowercase()); putString("taskStage",VoiceTaskState.get().stage.name.lowercase()); putBoolean("planningActive",VoiceTaskState.get().planningActive) }
         synchronized(lock) {
             if(!restored) {
                 restored=true
@@ -52,7 +55,8 @@ class RaineTaskProvider : ContentProvider() {
                     }
                 }
             }
-            fun persist() { TaskJournal.update(taskId) { it.put("state",state).put("detail",detail) } }
+            fun persist() { TaskJournal.update(taskId) { it.put("state",state).put("detail",detail) }; if(mode==VoiceIntentRouter.Mode.AUTOMATION) VoiceTaskState.execution(taskId,state,detail) }
+            if(method=="getContext") return snapshot().apply { putStringArrayList("instructions",ArrayList(VoiceTaskState.get().instructions)) }
             if(method=="getRecoveryRecord") {
                 if(arg!=taskId || taskId.isBlank()) return failure("Task unavailable")
                 return snapshot().apply { putString("recovery",TaskJournal.read()?.toString()) }
@@ -98,19 +102,56 @@ class RaineTaskProvider : ContentProvider() {
             if (input.isEmpty() || input.length > 4000) return failure("Invalid task")
             if (!KVUtils.hasLlmConfig() || KVUtils.getLlmProvider() != "LOCAL") return failure("Configure the on-device model in Raine AI first")
             if (state in setOf("queued","running","pausing","paused","cancelling","recovery_required") || appViewModel.taskOrchestrator.externalEngineBusy()) return failure("Another AI task is running")
-            val decision = VoiceIntentRouter.decide(input, android.os.SystemClock.elapsedRealtime() < armedUntil)
-            val text = decision.text
-            val id = "raine_voice_" + UUID.randomUUID().toString()
-            taskId=id; mode=decision.mode
-            // One-shot activation, never persisted across process death.
-            armedUntil=0L
-            if(decision.armNext || text.isEmpty()) {
-                if(decision.armNext) armedUntil=android.os.SystemClock.elapsedRealtime()+120000L
-                state="completed"
-                detail=if(decision.armNext) "Task mode ready. Send the instruction next." else "Task mode cancelled. Back to conversation."
-                TaskJournal.write(JSONObject().put("id",id).put("prompt",input).put("mode",mode.name).put("state",state).put("detail",detail).put("createdAt",System.currentTimeMillis()))
+            val context=VoiceTaskState.get()
+            val decision=VoicePlanningCommands.decide(input,context.planningActive)
+            fun acknowledge(message:String):Bundle {
+                taskId="raine_voice_"+UUID.randomUUID().toString()
+                mode=VoiceIntentRouter.Mode.CHAT
+                state="completed";detail=message
+                // Planning acknowledgements must not overwrite execution recovery records.
                 return snapshot()
             }
+            var text=decision.text
+            val id="raine_voice_"+UUID.randomUUID().toString()
+            when(decision.action){
+                Action.START_PLAN -> {
+                    if(context.stage==Stage.RECOVERY_REQUIRED)return failure("Review or discard the saved task before creating another.")
+                    val existing=if(context.stage==Stage.PLANNING)context.instructions else emptyList()
+                    val instructions=existing+listOfNotNull(text.takeIf{it.isNotBlank()})
+                    if(instructions.size>20 || instructions.sumOf{it.length}>16000)return failure("Task plan is full.")
+                    VoiceTaskState.save(VoiceTaskState.Context(Stage.PLANNING,instructions,planningActive=true))
+                    return acknowledge(if(text.isBlank())"Task planning ready. Tell me what to do, then say begin task." else "Instruction added. Add more or say begin task.")
+                }
+                Action.APPEND -> {
+                    val instructions=context.instructions+text
+                    if(instructions.size>20 || instructions.sumOf{it.length}>16000)return failure("Task plan is full.")
+                    VoiceTaskState.save(context.copy(stage=Stage.PLANNING,instructions=instructions,planningActive=true))
+                    return acknowledge("Instruction added. Say begin task when ready.")
+                }
+                Action.LEAVE -> {
+                    VoiceTaskState.save(context.copy(planningActive=false))
+                    return acknowledge("Conversation mode. Your task plan is retained.")
+                }
+                Action.RETURN -> {
+                    if(context.stage!=Stage.PLANNING)return acknowledge("There is no saved plan to continue.")
+                    VoiceTaskState.save(context.copy(planningActive=true))
+                    return acknowledge("Task planning resumed. Add instructions or say begin task.")
+                }
+                Action.CANCEL -> {
+                    VoiceTaskState.save(VoiceTaskState.Context(Stage.CANCELLED))
+                    return acknowledge("Task plan cancelled.")
+                }
+                Action.STATUS -> return acknowledge("Task state: "+context.stage.name.lowercase().replace('_',' ')+
+                    if(context.instructions.isEmpty()) "." else "\n"+context.instructions.mapIndexed{i,item -> "${i+1}. $item"}.joinToString("\n"))
+                Action.BEGIN -> {
+                    if(context.stage!=Stage.PLANNING || context.instructions.isEmpty())return acknowledge("No task instructions saved. Say perform this task first.")
+                    text=context.instructions.mapIndexed{i,item -> "${i+1}. $item"}.joinToString("\n")
+                    mode=VoiceIntentRouter.Mode.AUTOMATION
+                    VoiceTaskState.save(context.copy(stage=Stage.EXECUTING,taskId=id,planningActive=false,result=""))
+                }
+                Action.CHAT -> mode=VoiceIntentRouter.Mode.CHAT
+            }
+            taskId=id
             state="queued"; detail="Waiting for local model"
             TaskJournal.write(JSONObject().put("id",id).put("prompt",text).put("mode",mode.name).put("state",state).put("detail",detail).put("createdAt",System.currentTimeMillis()))
             Handler(Looper.getMainLooper()).post {
@@ -119,6 +160,7 @@ class RaineTaskProvider : ContentProvider() {
                         if(state=="cancelling") { if(next in terminal) { state="cancelled"; detail="Task cancelled" } }
                         else if(state !in setOf("pausing","paused") || next in terminal) { state=next; detail=message.take(8000) }
                         TaskJournal.update(id) { it.put("state",state).put("detail",detail) }
+                        if(mode==VoiceIntentRouter.Mode.AUTOMATION) VoiceTaskState.execution(id,state,detail)
                     }
                 }
                 try {
