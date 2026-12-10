@@ -55,7 +55,7 @@ jobs:
           echo "RAIN_KEY_ALIAS=$RAIN_KEY_ALIAS" >> "$GITHUB_ENV"
           echo "RAIN_KEY_PASSWORD=$RAIN_KEY_PASSWORD" >> "$GITHUB_ENV"
       - name: Build debug APK
-        run: ./gradlew assembleDebug
+        run: ./gradlew :app:testDebugUnitTest assembleDebug
 
       - name: Upload APK
         if: github.event_name != 'pull_request'

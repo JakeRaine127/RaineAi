@@ -79,7 +79,7 @@ class RaineTaskProvider : ContentProvider() {
             }
             if (method == "getTask") {
                 if (arg != taskId || taskId.isBlank()) return failure("Task unavailable")
-                if(state=="pausing" && appViewModel.taskOrchestrator.externalTaskPaused(activeExecutionId.ifBlank{taskId})) { state="paused"; detail="Task suspended; context retained"; persist() }
+                if(state=="pausing" && !guardianInFlight && appViewModel.taskOrchestrator.externalTaskPaused(activeExecutionId.ifBlank{taskId})) { state="paused"; detail="Task suspended; context retained"; persist() }
                 return snapshot()
             }
             if (method in setOf("interruptTask","resumeTask","cancelTask")) {
@@ -219,7 +219,7 @@ class RaineTaskProvider : ContentProvider() {
                     }
                 }
                 try {
-                    if (synchronized(lock) { taskId!=id || state!="queued" }) return@post
+                    if (synchronized(lock) { taskId!=id || state in terminal || (mode==VoiceIntentRouter.Mode.CHAT && state!="queued") }) return@post
                     if (appViewModel.taskOrchestrator.externalEngineBusy()) { update("failed","Another AI task is running"); return@post }
                     if (KVUtils.getLlmProvider() != "LOCAL") { update("failed","Local model required"); return@post }
                     if(mode==VoiceIntentRouter.Mode.CHAT) {
@@ -247,7 +247,7 @@ class RaineTaskProvider : ContentProvider() {
                     lateinit var dispatch:Runnable
                     dispatch=Runnable {
                         synchronized(lock) {
-                            if(taskId!=id||state in terminal)return@Runnable
+                            if(taskId!=id||state in terminal||state=="recovery_required")return@Runnable
                             if(state=="paused"||state=="pausing"){handler.postDelayed(dispatch,250);return@Runnable}
                             if(state=="cancelling"){update("cancelled","Task cancelled");return@Runnable}
                             if(appViewModel.taskOrchestrator.externalEngineBusy()){
@@ -259,7 +259,7 @@ class RaineTaskProvider : ContentProvider() {
                             val ctx=VoiceTaskState.get()
                             val op=OperationQueue.next(ctx.operations,ctx.queue)
                             if(op==null){
-                                val all=ctx.queue.all{it.status==Status.COMPLETED}
+                                val all=ctx.queue.isNotEmpty()&&ctx.queue.all{it.status==Status.COMPLETED}
                                 update(if(all)"completed" else "failed",OperationQueue.summary(ctx.queue))
                                 return@Runnable
                             }
@@ -335,7 +335,7 @@ class RaineTaskProvider : ContentProvider() {
                                         activeExecutionId=""
                                         if(outcome!=Status.COMPLETED){update(if(outcome==Status.CANCELLED)"cancelled" else "failed",OperationQueue.summary(queue))}
                                         else if(queue.all{it.status==Status.COMPLETED})update("completed",OperationQueue.summary(queue))
-                                        else handler.postDelayed(dispatch,100)
+                                        else {if(state=="pausing"){state="paused";detail="Queue paused between operations";persist()};handler.postDelayed(dispatch,100)}
                                     }
                                 }
                             }
@@ -344,7 +344,7 @@ class RaineTaskProvider : ContentProvider() {
                                 val queue=OperationQueue.finish(latest.queue,op.id,Status.UNKNOWN,e.message?:"Dispatch outcome unknown")
                                 VoiceTaskState.save(latest.copy(queue=queue))
                                 activeExecutionId=""
-                                update("failed",OperationQueue.summary(queue))
+                                update("failed",OperationQueue.summary(queue));state="recovery_required";VoiceTaskState.execution(id,state,detail)
                             }
                         }
                     }
