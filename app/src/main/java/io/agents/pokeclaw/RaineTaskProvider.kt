@@ -15,6 +15,7 @@ import io.agents.pokeclaw.agent.TaskJournal
 import org.json.JSONObject
 import io.agents.pokeclaw.agent.VoiceIntentRouter
 import io.agents.pokeclaw.agent.VoiceTaskState
+import io.agents.pokeclaw.agent.TaskPlanEditor
 import io.agents.pokeclaw.agent.StructuredTaskPlan
 import io.agents.pokeclaw.agent.OperationQueue
 import io.agents.pokeclaw.agent.OperationQueue.Status
@@ -131,7 +132,7 @@ class RaineTaskProvider : ContentProvider() {
                     val instructions=existing+listOfNotNull(text.takeIf{it.isNotBlank()})
                     if(instructions.size>20 || instructions.sumOf{it.length}>16000)return failure("Task plan is full.")
                     val ops=if(instructions.isEmpty()) emptyList() else try { StructuredTaskPlan.build(instructions).operations } catch(e:IllegalArgumentException){ return failure(e.message ?: "Invalid plan") }
-                    VoiceTaskState.save(VoiceTaskState.Context(Stage.PLANNING,instructions,planningActive=true,operations=ops))
+                    VoiceTaskState.save(VoiceTaskState.Context(Stage.PLANNING,instructions,planningActive=true,operations=ops,undoInstructions=if(context.stage==Stage.PLANNING)context.instructions else null))
                     return acknowledge(if(text.isBlank())"Task planning ready. Tell me what to do, then say begin task." else "Instruction added. Add more or say begin task.")
                 }
                 Action.APPEND -> {
@@ -140,6 +141,17 @@ class RaineTaskProvider : ContentProvider() {
                     val ops=try { StructuredTaskPlan.build(instructions).operations } catch(e:IllegalArgumentException){ return failure(e.message ?: "Invalid plan") }
                     VoiceTaskState.save(context.copy(stage=Stage.PLANNING,instructions=instructions,planningActive=true,operations=ops))
                     return acknowledge("Instruction added. Say begin task when ready.")
+                }
+                Action.EDIT, Action.UNDO -> {
+                    if(context.stage!=Stage.PLANNING)return acknowledge("No editable draft. Say perform this task to create a plan.")
+                    if(!context.planningActive)return acknowledge("Say return to task before editing the saved plan.")
+                    val instructions=try {
+                        if(decision.action==Action.UNDO) context.undoInstructions ?: return acknowledge("No change to undo.")
+                        else TaskPlanEditor.apply(if(context.operations.isNotEmpty())context.operations else if(context.instructions.isNotEmpty())StructuredTaskPlan.build(context.instructions).operations else emptyList(),requireNotNull(decision.edit))
+                    } catch(e:IllegalArgumentException){return acknowledge(e.message ?: "Invalid edit")}
+                    val ops=if(instructions.isEmpty())emptyList() else try{StructuredTaskPlan.build(instructions).operations}catch(e:IllegalArgumentException){return acknowledge(e.message ?: "Invalid plan")}
+                    VoiceTaskState.save(context.copy(instructions=instructions,operations=ops,queue=emptyList(),undoInstructions=if(decision.action==Action.UNDO)null else context.instructions))
+                    return acknowledge(if(ops.isEmpty())"Plan is empty. Add instructions before beginning." else "Plan updated.\n"+StructuredTaskPlan.Plan(ops).describe()+"\nSay begin task when ready.")
                 }
                 Action.LEAVE -> {
                     VoiceTaskState.save(context.copy(planningActive=false))
