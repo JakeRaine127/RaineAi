@@ -116,10 +116,18 @@ class RaineTaskProvider : ContentProvider() {
                     if(mode==VoiceIntentRouter.Mode.CHAT) {
                         // Release the native chat UI's idle conversation before using shared engine.
                         appViewModel.onBeforeTask?.invoke()
-                        update("running","Generating reply")
+                        update("running","")
                         val config=appViewModel.getAgentConfig()
                         chatExecutor.submit {
-                            try { update("completed",VoiceChat.answer(config,text)) }
+                            try {
+                                val finalReply=VoiceChat.answer(config,text) { partial ->
+                                    // Do not write to the recovery journal for every token.
+                                    synchronized(lock) {
+                                        if(taskId==id && state=="running") detail=partial
+                                    }
+                                }
+                                update("completed",finalReply)
+                            }
                             catch(e:Exception) { update("failed",e.message ?: "Unable to generate reply") }
                         }
                         return@post
