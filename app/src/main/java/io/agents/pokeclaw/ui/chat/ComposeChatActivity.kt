@@ -244,6 +244,7 @@ class ComposeChatActivity : ComponentActivity() {
         } else if (!isModelReady && engine != null && currentModelPath.isNotEmpty()) {
             executor.submit {
                 try {
+                    check(io.agents.pokeclaw.agent.llm.VoiceChat.releaseIdle()) { "A Launcher reply is generating" }
                     conversation = engine!!.createConversation(
                         ConversationConfig(
                             systemInstruction = Contents.of("You are a helpful AI assistant on an Android phone."),
@@ -432,6 +433,7 @@ class ComposeChatActivity : ComponentActivity() {
     }
 
     private fun loadModelWithBackend(modelPath: String, backend: com.google.ai.edge.litertlm.Backend) {
+        check(io.agents.pokeclaw.agent.llm.VoiceChat.releaseIdle()) { "A Launcher reply is generating" }
         try {
             // Use shared EngineHolder — avoids 2-3 s reinit when switching between chat
             // and task mode, since the task agent uses the same engine via LocalLlmClient.
@@ -750,6 +752,7 @@ class ComposeChatActivity : ComponentActivity() {
         } else {
             executor.submit {
                 try { conversation?.close() } catch (_: Exception) {}
+                check(io.agents.pokeclaw.agent.llm.VoiceChat.releaseIdle()) { "A Launcher reply is generating" }
                 conversation = engine?.createConversation(
                     ConversationConfig(
                         systemInstruction = Contents.of("You are a helpful AI assistant on an Android phone."),

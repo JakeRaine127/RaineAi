@@ -141,6 +141,10 @@ class TaskOrchestrator(
      * Start a new task. Routes through the 3-tier pipeline.
      */
     fun startNewTask(channel: Channel, task: String, messageID: String, isFallback: Boolean = false) {
+        if (!io.agents.pokeclaw.agent.llm.VoiceChat.releaseIdle()) {
+            taskEventCallback?.invoke(TaskEvent.Failed("A conversational reply is generating"))
+            return
+        }
         // Acquire task lock if not already held
         if (!isTaskRunning()) {
             if (!tryAcquireTask(messageID, channel)) {
