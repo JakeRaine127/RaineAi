@@ -291,7 +291,7 @@ class RaineTaskProvider : ContentProvider() {
                             val docs=RaineVocabulary.docs(op.instruction)
                             if(docs!=null){
                                 docsRequest=JSONObject().put("id",executionId).put("action",docs.action).put("query",docs.query)
-                                update("running","Raine Docs: "+docs.action)
+                                update("running","App integration: "+docs.action)
                                 docsCompletion={ok,result->
                                     handler.post {
                                         synchronized(lock){
@@ -299,13 +299,14 @@ class RaineTaskProvider : ContentProvider() {
                                             val cancelling=state=="cancelling"
                                             val pausing=state=="pausing"
                                             val latest=VoiceTaskState.get()
-                                            val status=if(ok)Status.COMPLETED else Status.FAILED
+                                            val status=if(ok)Status.COMPLETED else if(docs.action in setOf("projects.complete","projects.reopen"))Status.UNKNOWN else Status.FAILED
                                             var queue=OperationQueue.finish(latest.queue,op.id,status,result)
                                             if(cancelling)queue=OperationQueue.stop(queue)
                                             VoiceTaskState.save(latest.copy(queue=queue))
                                             TaskJournal.update(executionId){it.put("state",status.name.lowercase()).put("detail",result.take(4000))}
                                             activeExecutionId=""
                                             if(cancelling)update("cancelled",OperationQueue.summary(queue))
+                                            else if(status==Status.UNKNOWN){update("failed",OperationQueue.summary(queue));state="recovery_required";VoiceTaskState.execution(id,state,detail)}
                                             else if(!ok)update("failed",OperationQueue.summary(queue))
                                             else if(queue.all{it.status==Status.COMPLETED})update("completed",OperationQueue.summary(queue))
                                             else {if(pausing){state="paused";detail="Queue paused after document operation";persist()};handler.postDelayed(dispatch,100)}
@@ -316,7 +317,7 @@ class RaineTaskProvider : ContentProvider() {
                                     synchronized(lock){
                                         if(docsRequest?.optString("id")==executionId){
                                             val callback=docsCompletion;docsRequest=null;docsCompletion=null
-                                            callback?.invoke(false,"Raine Docs did not respond. Open Launcher and sign into Raine Projects.")
+                                            callback?.invoke(false,"App integration did not respond. Open Launcher and sign into Raine Projects.")
                                         }
                                     }
                                 },45000)

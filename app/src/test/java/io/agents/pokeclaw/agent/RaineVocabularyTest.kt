@@ -10,5 +10,13 @@ class RaineVocabularyTest {
         assertEquals("Add turmeric to dinner",RaineVocabulary.normalize("Add turmeric to dinner"))
         assertTrue(RaineVocabulary.KNOWLEDGE.contains("Discovery finds companies"))
     }
+    @Test fun appIntegrations(){
+        assertEquals("projects.today",RaineVocabulary.docs("Show today's tasks")?.action)
+        assertEquals("outreach.status",RaineVocabulary.docs("Check Raine Outreach")?.action)
+        assertEquals("market.portfolios",RaineVocabulary.docs("Analyse all my portfolios")?.action)
+        assertEquals("3A",RaineVocabulary.docs("Show portfolio 3A")?.query)
+        assertEquals("projects.complete",RaineVocabulary.docs("Complete task Write report")?.action)
+        assertNull(RaineVocabulary.docs("Send all outreach emails"))
+    }
     @Test fun routes(){assertEquals("list",RaineVocabulary.docs("List my Raine Docs")?.action);assertEquals("Notes",RaineVocabulary.docs("Read Notes in Raine Docs")?.query);assertNull(RaineVocabulary.docs("Delete Notes in Raine Docs"))}
 }

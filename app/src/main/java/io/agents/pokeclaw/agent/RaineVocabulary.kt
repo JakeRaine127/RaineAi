@@ -8,10 +8,10 @@ object RaineVocabulary {
         App("Raine Launcher","launcher|launch her","Android home, app drawer, shortcuts, project and hotel views, voice overlay, edge panels, music, notifications, day/night modes","Hosts Docs bridge; other panels are UI features"),
         App("Raine Guardian","guardian|guard ian","Native device monitoring and worker supervision, recovery, logs, battery, RAM, storage, network, display and audio capabilities","Worker status/start/stop/restart/logs and supported device reads"),
         App("Raine Docs","docs|docks|documents","Local IndexedDB document editor in Raine Projects; create, edit, attach to projects, export HTML, delete with confirmation","List, title search, read and open only"),
-        App("Raine Projects","projects|project","Project and task management, deadlines, completion, schedules and deployment links","No dedicated data bridge yet"),
+        App("Raine Projects","projects|project","Project and task management, deadlines, completion, schedules and deployment links","List projects, today tasks, project tasks, search tasks, complete/reopen named tasks"),
         App("Raine Rota","rota|rotor|rotas","Royal Hotel shift PDF history, current week, hours and projected take-home payroll","No dedicated data bridge yet"),
-        App("Raine Trading","trading|market","Market worker, historical calibration, strategy portfolios, open and closed simulated positions, P/L and diagnostics; paper trading only","Worker lifecycle via Guardian; no portfolio data bridge yet"),
-        App("Raine Outreach","outreach|out reach|cold reach","Company discovery and CSV imports, qualification, website audits, email audit, cold email review, replies and do-not-contact management","Worker lifecycle via Guardian; no email or prospect data bridge yet"),
+        App("Raine Trading","trading|market","Market worker, historical calibration, strategy portfolios, open and closed simulated positions, P/L and diagnostics; paper trading only","Worker lifecycle via Guardian; market scan status, signals, portfolio balances and positions via Launcher"),
+        App("Raine Outreach","outreach|out reach|cold reach","Company discovery and CSV imports, qualification, website audits, email audit, cold email review, replies and do-not-contact management","Worker lifecycle via Guardian; import/audit counts, prospects, title search and reply metadata via Launcher"),
         App("Raine Industry","industry|industries","Web development business site, services, projects and contact enquiries","No dedicated data bridge yet"),
         App("Raine Workers","workers|worker","Discovery finds companies; Audit analyses websites and discovers/validates emails; Market collects market data and runs simulated strategies in Termux","Guardian worker lifecycle and logs"),
         App("Raine Today","today|today tasks","Today's scheduled project tasks, completion and adding tasks","No dedicated data bridge yet"),
@@ -54,6 +54,29 @@ object RaineVocabulary {
         Regex("""(?:search|find)(?: in)? Raine Docs for (.+)""",RegexOption.IGNORE_CASE).matchEntire(s)?.let{return DocsRequest("search",it.groupValues[1].trim())}
         Regex("""(read|open) (?:the )?(?:document )?(.+?) (?:in|from|on) Raine Docs""",RegexOption.IGNORE_CASE).matchEntire(s)?.let{return DocsRequest(it.groupValues[1].lowercase(),it.groupValues[2].trim().trim('"'))}
         Regex("""(read|open) (?:the )?Raine Docs document (.+)""",RegexOption.IGNORE_CASE).matchEntire(s)?.let{return DocsRequest(it.groupValues[1].lowercase(),it.groupValues[2].trim().trim('"'))}
+        val x=s.replace(Regex("""\bRaine Market\b""",RegexOption.IGNORE_CASE),"Raine Trading")
+        val commands=mapOf(
+            "projects.list" to """(?:list|show|check) (?:my |all )?(?:Raine Projects|projects)""",
+            "projects.today" to """(?:list|show|check) (?:my )?(?:today's tasks|today’s tasks|tasks for today|today tasks)""",
+            "outreach.status" to """(?:check|show|get|review) (?:my )?Raine Outreach(?: status| progress| statistics)?""",
+            "outreach.prospects" to """(?:list|show|check) (?:my )?(?:Raine Outreach prospects|prospects in Raine Outreach)""",
+            "outreach.replies" to """(?:list|show|check) (?:my )?(?:Raine Outreach replies|replies in Raine Outreach)""",
+            "market.status" to """(?:check|show|get) (?:my )?Raine Trading(?: status| scan status| progress)?""",
+            "market.signals" to """(?:list|show|check) (?:my )?(?:market signals|Raine Trading signals)""",
+            "market.portfolios" to """(?:check|show|list|review|analyse|analyze) (?:all )?(?:my )?(?:Raine Trading )?(?:paper trading |trading )?portfolios""",
+            "market.positions" to """(?:check|show|list|review) (?:my )?(?:Raine Trading )?(?:open and closed |open |closed )?positions"""
+        )
+        for((action,pattern) in commands)if(Regex(pattern,RegexOption.IGNORE_CASE).matches(x))return DocsRequest(action)
+        val queries=mapOf(
+            "projects.tasks" to """(?:list|show|check) tasks (?:in|for) (?:project )?(.+)""",
+            "projects.search" to """(?:find|search for) (?:project )?tasks? (?:called |named )?(.+)""",
+            "projects.complete" to """(?:complete|mark complete) (?:project )?task (?:called |named )?(.+)""",
+            "projects.reopen" to """reopen (?:project )?task (?:called |named )?(.+)""",
+            "outreach.search" to """(?:search|find)(?: in)? Raine Outreach for (.+)""",
+            "market.portfolios" to """(?:check|show|review|analyse|analyze) (?:my )?portfolio ([123](?:[ABCD])?)""",
+            "market.positions" to """(?:check|show|list) (?:open and closed |open |closed )?positions (?:in|for) portfolio ([123](?:[ABCD])?)"""
+        )
+        for((action,pattern) in queries)Regex(pattern,RegexOption.IGNORE_CASE).matchEntire(x)?.let{return DocsRequest(action,it.groupValues[1].trim().trim('"'))}
         return null
     }
 }
