@@ -1,17 +1,21 @@
 package io.agents.pokeclaw.agent
-
-import org.junit.Assert.assertEquals
+import org.junit.Assert.*
 import org.junit.Test
-
 class VoiceIntentRouterTest {
-    @Test fun ordinaryQuestionsAreChat() {
-        listOf("Hello can you understand me", "You're very slow", "Give me 10 website ideas for a fish and chip company", "Explain how to open WhatsApp", "Write an email to a client", "Can you give me ideas", "What is a worker").forEach {
-            assertEquals(it, VoiceIntentRouter.Mode.CHAT, VoiceIntentRouter.route(it))
+    @Test fun defaultChat() {
+        listOf("Open WhatsApp","Send a message","Restart the market worker","This is a test message to see what you can do","What does perform this task mean?","task: open camera").forEach {
+            assertEquals(it,VoiceIntentRouter.Mode.CHAT,VoiceIntentRouter.route(it))
         }
     }
-    @Test fun explicitActionsAreAutomation() {
-        listOf("Open WhatsApp", "Restart the market worker", "Check my battery", "Are all my workers running?", "Take a screenshot", "Can you open the camera", "Send a message to Poppy", "automation: inspect the portfolios").forEach {
-            assertEquals(it, VoiceIntentRouter.Mode.AUTOMATION, VoiceIntentRouter.route(it))
-        }
+    @Test fun explicitTask() {
+        val d=VoiceIntentRouter.decide("Please perform this task: open WhatsApp")
+        assertEquals(VoiceIntentRouter.Mode.AUTOMATION,d.mode)
+        assertEquals("open WhatsApp",d.text)
+        assertFalse(d.armNext)
+    }
+    @Test fun nextMessage() {
+        assertTrue(VoiceIntentRouter.decide("Perform this task.").armNext)
+        assertEquals(VoiceIntentRouter.Mode.AUTOMATION,VoiceIntentRouter.decide("Open WhatsApp",true).mode)
+        assertEquals("",VoiceIntentRouter.decide("Just chat",true).text)
     }
 }

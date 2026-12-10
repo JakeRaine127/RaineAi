@@ -24,7 +24,8 @@ class RaineTaskProvider : ContentProvider() {
         private var state = "idle"
         private var detail = ""
         private var restored = false
-        private var mode = VoiceIntentRouter.Mode.AUTOMATION
+        private var mode = VoiceIntentRouter.Mode.CHAT
+        private var armedUntil = 0L
         private val chatExecutor = Executors.newSingleThreadExecutor()
         private val terminal = setOf("completed", "failed", "cancelled")
     }
@@ -93,13 +94,24 @@ class RaineTaskProvider : ContentProvider() {
                 return snapshot()
             }
             if (method != "submitTask") return failure("Unknown operation")
-            val text = extras?.getString("text")?.trim().orEmpty()
-            if (text.isEmpty() || text.length > 4000) return failure("Invalid task")
+            val input = extras?.getString("text")?.trim().orEmpty()
+            if (input.isEmpty() || input.length > 4000) return failure("Invalid task")
             if (!KVUtils.hasLlmConfig() || KVUtils.getLlmProvider() != "LOCAL") return failure("Configure the on-device model in Raine AI first")
             if (state in setOf("queued","running","pausing","paused","cancelling","recovery_required") || appViewModel.taskOrchestrator.externalEngineBusy()) return failure("Another AI task is running")
+            val decision = VoiceIntentRouter.decide(input, android.os.SystemClock.elapsedRealtime() < armedUntil)
+            val text = decision.text
             val id = "raine_voice_" + UUID.randomUUID().toString()
-            taskId=id; state="queued"; detail="Waiting for local model"
-            mode=VoiceIntentRouter.route(text)
+            taskId=id; mode=decision.mode
+            // One-shot activation, never persisted across process death.
+            armedUntil=0L
+            if(decision.armNext || text.isEmpty()) {
+                if(decision.armNext) armedUntil=android.os.SystemClock.elapsedRealtime()+120000L
+                state="completed"
+                detail=if(decision.armNext) "Task mode ready. Send the instruction next." else "Task mode cancelled. Back to conversation."
+                TaskJournal.write(JSONObject().put("id",id).put("prompt",input).put("mode",mode.name).put("state",state).put("detail",detail).put("createdAt",System.currentTimeMillis()))
+                return snapshot()
+            }
+            state="queued"; detail="Waiting for local model"
             TaskJournal.write(JSONObject().put("id",id).put("prompt",text).put("mode",mode.name).put("state",state).put("detail",detail).put("createdAt",System.currentTimeMillis()))
             Handler(Looper.getMainLooper()).post {
                 fun update(next: String, message: String) = synchronized(lock) {
