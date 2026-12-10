@@ -15,6 +15,7 @@ import io.agents.pokeclaw.agent.TaskJournal
 import org.json.JSONObject
 import io.agents.pokeclaw.agent.VoiceIntentRouter
 import io.agents.pokeclaw.agent.VoiceTaskState
+import io.agents.pokeclaw.agent.RaineVocabulary
 import io.agents.pokeclaw.agent.VoiceMemory
 import io.agents.pokeclaw.agent.TaskPlanEditor
 import io.agents.pokeclaw.agent.StructuredTaskPlan
@@ -38,6 +39,8 @@ class RaineTaskProvider : ContentProvider() {
         private var mode = VoiceIntentRouter.Mode.CHAT
         private var activeExecutionId = ""
         private var guardianInFlight = false
+        private var docsRequest:JSONObject?=null
+        private var docsCompletion:((Boolean,String)->Unit)?=null
         private val guardianExecutor = Executors.newSingleThreadExecutor()
         private val chatExecutor = Executors.newSingleThreadExecutor()
         private val terminal = setOf("completed", "failed", "cancelled")
@@ -72,7 +75,16 @@ class RaineTaskProvider : ContentProvider() {
                 if(!VoiceChat.clearMemory())return failure("Conversation is busy")
                 return Bundle().apply{putBoolean("ok",true)}
             }
-            if(method=="getContext") return snapshot().apply { putStringArrayList("instructions",ArrayList(VoiceTaskState.get().instructions)); putString("queue",org.json.JSONArray().apply { VoiceTaskState.get().queue.forEach { e -> put(JSONObject().put("operationId",e.operationId).put("status",e.status.name.lowercase()).put("result",e.result)) } }.toString()); putString("operations",org.json.JSONArray().apply { VoiceTaskState.get().operations.forEach { op -> put(JSONObject().put("id",op.id).put("instruction",op.instruction).put("sourceIndex",op.sourceIndex).put("dependsOn",org.json.JSONArray(op.dependsOn))) } }.toString()) }
+            if(method=="getContext") return snapshot().apply { putStringArrayList("instructions",ArrayList(VoiceTaskState.get().instructions)); putString("docsRequest",docsRequest?.toString()); putString("queue",org.json.JSONArray().apply { VoiceTaskState.get().queue.forEach { e -> put(JSONObject().put("operationId",e.operationId).put("status",e.status.name.lowercase()).put("result",e.result)) } }.toString()); putString("operations",org.json.JSONArray().apply { VoiceTaskState.get().operations.forEach { op -> put(JSONObject().put("id",op.id).put("instruction",op.instruction).put("sourceIndex",op.sourceIndex).put("dependsOn",org.json.JSONArray(op.dependsOn))) } }.toString()) }
+            if(method=="completeDocsOperation"){
+                if(arg!=docsRequest?.optString("id")||docsCompletion==null)return failure("Document request expired")
+                val result=extras?.getString("result").orEmpty()
+                if(result.length>20000)return failure("Document response too large")
+                val callback=docsCompletion
+                docsCompletion=null;docsRequest=null
+                callback?.invoke(extras?.getBoolean("success")==true,result)
+                return snapshot()
+            }
             if(method=="getRecoveryRecord") {
                 if(arg!=taskId || taskId.isBlank()) return failure("Task unavailable")
                 return snapshot().apply { putString("recovery",TaskJournal.read()?.toString());putString("queueSummary",OperationQueue.summary(VoiceTaskState.get().queue)) }
@@ -93,6 +105,13 @@ class RaineTaskProvider : ContentProvider() {
                     return failure("A conversational reply is generating; no phone actions are running. Wait for it to finish.")
                 }
                 val id = activeExecutionId.ifBlank{taskId}
+                if(docsRequest!=null){
+                    when(method){
+                        "interruptTask" -> {state="pausing";detail="Pausing after document request";persist();return snapshot()}
+                        "resumeTask" -> {if(state!="pausing")return failure("Task is not paused");state="running";persist();return snapshot()}
+                        "cancelTask" -> {state="cancelling";detail="Cancelling after document request";persist();return snapshot()}
+                    }
+                }
                 if(guardianInFlight){
                     when(method){
                         "interruptTask" -> {state="pausing";detail="Pausing after Guardian returns";persist();return snapshot()}
@@ -128,7 +147,7 @@ class RaineTaskProvider : ContentProvider() {
                 return snapshot()
             }
             if (method != "submitTask") return failure("Unknown operation")
-            val input = extras?.getString("text")?.trim().orEmpty()
+            val input = RaineVocabulary.normalize(extras?.getString("text")?.trim().orEmpty())
             if (input.isEmpty() || input.length > 4000) return failure("Invalid task")
             if (!KVUtils.hasLlmConfig() || KVUtils.getLlmProvider() != "LOCAL") return failure("Configure the on-device model in Raine AI first")
             if(state=="recovery_required"){
@@ -269,6 +288,40 @@ class RaineTaskProvider : ContentProvider() {
                             // Journal the actual child execution ID so in-flight device actions are tracked.
                             TaskJournal.write(JSONObject().put("id",executionId).put("parentId",id).put("prompt",op.instruction).put("mode","AUTOMATION").put("state","running").put("createdAt",System.currentTimeMillis()))
                             update("running","Running "+op.id+": "+op.instruction)
+                            val docs=RaineVocabulary.docs(op.instruction)
+                            if(docs!=null){
+                                docsRequest=JSONObject().put("id",executionId).put("action",docs.action).put("query",docs.query)
+                                update("running","Raine Docs: "+docs.action)
+                                docsCompletion={ok,result->
+                                    handler.post {
+                                        synchronized(lock){
+                                            if(taskId!=id||activeExecutionId!=executionId)return@synchronized
+                                            val cancelling=state=="cancelling"
+                                            val pausing=state=="pausing"
+                                            val latest=VoiceTaskState.get()
+                                            val status=if(ok)Status.COMPLETED else Status.FAILED
+                                            var queue=OperationQueue.finish(latest.queue,op.id,status,result)
+                                            if(cancelling)queue=OperationQueue.stop(queue)
+                                            VoiceTaskState.save(latest.copy(queue=queue))
+                                            TaskJournal.update(executionId){it.put("state",status.name.lowercase()).put("detail",result.take(4000))}
+                                            activeExecutionId=""
+                                            if(cancelling)update("cancelled",OperationQueue.summary(queue))
+                                            else if(!ok)update("failed",OperationQueue.summary(queue))
+                                            else if(queue.all{it.status==Status.COMPLETED})update("completed",OperationQueue.summary(queue))
+                                            else {if(pausing){state="paused";detail="Queue paused after document operation";persist()};handler.postDelayed(dispatch,100)}
+                                        }
+                                    }
+                                }
+                                handler.postDelayed({
+                                    synchronized(lock){
+                                        if(docsRequest?.optString("id")==executionId){
+                                            val callback=docsCompletion;docsRequest=null;docsCompletion=null
+                                            callback?.invoke(false,"Raine Docs did not respond. Open Launcher and sign into Raine Projects.")
+                                        }
+                                    }
+                                },45000)
+                                return@Runnable
+                            }
                             val direct=GuardianDirectRoute.resolve(op.instruction)
                             if(direct!=null){
                                 guardianInFlight=true
@@ -300,7 +353,7 @@ class RaineTaskProvider : ContentProvider() {
                                 return@Runnable
                             }
                             val prior=ctx.queue.filter{it.status==Status.COMPLETED}.joinToString("\n"){it.operationId+": "+it.result}.takeLast(6000)
-                            val goal="Execute only this operation: "+op.instruction+"\nPrevious operation results (context only):\n"+prior+"\nVerify the requested outcome. Do not execute subsequent operations."
+                            val goal=RaineVocabulary.KNOWLEDGE+"\nExecute only this operation: "+op.instruction+"\nPrevious operation results (context only):\n"+prior+"\nVerify the requested outcome. Do not execute subsequent operations."
                             try {
                             appViewModel.startTask(goal,executionId) { event ->
                                 // Always finish bookkeeping after the native callback returns to its executor.
