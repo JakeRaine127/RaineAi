@@ -24,6 +24,16 @@ object OperationQueue {
             else->e
         }}
     }
+    fun startReadBatch(entries:List<Entry>,ids:List<String>,parent:String):List<Entry>{
+        require(ids.size in 2..4 && ids.distinct().size==ids.size && entries.all{it.status==Status.PENDING||it.status==Status.COMPLETED})
+        require(ids.all{id->entries.any{it.operationId==id&&it.status==Status.PENDING}})
+        return entries.map{if(it.operationId in ids)it.copy(status=Status.RUNNING,executionId=parent+"_"+it.operationId)else it}
+    }
+    fun finishReadBatch(entries:List<Entry>,results:Map<String,Pair<Status,String>>):List<Entry>{
+        require(entries.filter{it.status==Status.RUNNING}.map{it.operationId}.toSet()==results.keys)
+        require(results.values.all{it.first==Status.COMPLETED||it.first==Status.FAILED})
+        return entries.map{e->results[e.operationId]?.let{e.copy(status=it.first,result=it.second.take(4000))}?:e}
+    }
     fun stop(entries:List<Entry>):List<Entry> = entries.map{if(it.status==Status.PENDING)it.copy(status=Status.CANCELLED)else it}
     fun recover(entries:List<Entry>):List<Entry> = entries.map{if(it.status==Status.RUNNING)it.copy(status=Status.UNKNOWN,result="Execution interrupted; outcome not verified")else it}
     /** Only explicitly reviewed, never-dispatched entries may resume. */

@@ -46,6 +46,7 @@ class RaineTaskProvider : ContentProvider() {
         private var docsRequest:JSONObject?=null
         private var docsCompletion:((Boolean,String)->Unit)?=null
         private val guardianExecutor = Executors.newSingleThreadExecutor()
+        private val readExecutor = Executors.newFixedThreadPool(4)
         private val chatExecutor = Executors.newSingleThreadExecutor()
         private val terminal = setOf("completed", "failed", "cancelled")
     }
@@ -168,7 +169,8 @@ class RaineTaskProvider : ContentProvider() {
             val previous=if(context.stage==Stage.COMPLETED)context.operations.filter{op->context.queue.any{it.operationId==op.id&&it.status==Status.COMPLETED}}.map{it.instruction}else emptyList()
             val resolved=if(originalDecision.action==Action.CHAT)NaturalVoiceRouter.resolve(input,previous)else NaturalVoiceRouter.Resolution(input)
             val command=resolved.command
-            val automaticPlan=if(originalDecision.action==Action.CHAT && resolved.clarification==null)ExecutionPlanning.directPlan(command)else null
+            val parallel=if(originalDecision.action==Action.CHAT && resolved.clarification==null)ExecutionPlanning.parallelReads(command)else null
+            val automaticPlan=if(originalDecision.action==Action.CHAT && resolved.clarification==null)parallel?:ExecutionPlanning.directPlan(command)else null
             val immediate=automaticPlan!=null
             val decision=if(immediate)VoicePlanningCommands.Decision(Action.BEGIN,command) else originalDecision
             fun acknowledge(message:String):Bundle {
@@ -231,7 +233,7 @@ class RaineTaskProvider : ContentProvider() {
                     if(context.instructions.isEmpty()) "." else "\n"+(if(context.operations.isNotEmpty()) StructuredTaskPlan.Plan(context.operations).describe() else StructuredTaskPlan.build(context.instructions).describe()))
                 Action.BEGIN -> {
                     if(!immediate && (context.stage!=Stage.PLANNING || context.instructions.isEmpty()))return acknowledge("No task instructions saved. Say perform this task first.")
-                    val plan=try { StructuredTaskPlan.build(if(immediate)requireNotNull(automaticPlan) else context.instructions) } catch(e:IllegalArgumentException){ return failure(e.message ?: "Invalid plan") }
+                    val plan=try { if(parallel!=null)ExecutionPlanning.parallelPlan(parallel)else StructuredTaskPlan.build(if(immediate)requireNotNull(automaticPlan) else context.instructions) } catch(e:IllegalArgumentException){ return failure(e.message ?: "Invalid plan") }
                     text=plan.executionPrompt()
                     mode=VoiceIntentRouter.Mode.AUTOMATION
                     VoiceTaskState.save(context.copy(instructions=if(immediate)requireNotNull(automaticPlan) else context.instructions,stage=Stage.EXECUTING,taskId=id,planningActive=false,result="",operations=plan.operations,queue=OperationQueue.initialize(plan.operations)))
@@ -245,7 +247,7 @@ class RaineTaskProvider : ContentProvider() {
                 fun update(next: String, message: String) = synchronized(lock) {
                     if (taskId == id && state !in terminal) {
                         if(state=="cancelling") { if(next in terminal || next=="recovery_required") { state=if(next=="recovery_required")next else "cancelled"; detail=message.take(8000) } }
-                        else if(state !in setOf("pausing","paused") || next in terminal) { state=next; detail=message.take(8000) }
+                        else if(state !in setOf("pausing","paused") || next in terminal || next=="recovery_required") { state=next; detail=message.take(8000) }
                         TaskJournal.update(activeExecutionId.ifBlank{id}) { it.put("state",state).put("detail",detail) }
                         if(mode==VoiceIntentRouter.Mode.AUTOMATION) { VoiceTaskState.execution(id,state,detail); if(state in terminal||state=="recovery_required")runCatching{ExecutionHistory.record(id,state,VoiceTaskState.get())} }
                     }
@@ -289,6 +291,26 @@ class RaineTaskProvider : ContentProvider() {
                             }
                             deadline[0]=0
                             val ctx=VoiceTaskState.get()
+                            val ready=ctx.operations.filter{op->op.dependsOn.isEmpty()&&ctx.queue.any{it.operationId==op.id&&it.status==Status.PENDING}}
+                            if(ready.size in 2..4 && ready.all{GuardianDirectRoute.resolve(it.instruction)?.mutation==false}){
+                                val requests=ready.map{it.id to requireNotNull(GuardianDirectRoute.resolve(it.instruction))}
+                                guardianInFlight=true;activeExecutionId=id
+                                VoiceTaskState.save(ctx.copy(queue=OperationQueue.startReadBatch(ctx.queue,ready.map{it.id},id)))
+                                update("running","Reading "+ready.size+" independent device results in parallel")
+                                guardianExecutor.submit {
+                                    val jobs=requests.map{(opId,req)->opId to readExecutor.submit<GuardianDirectClient.Result>{GuardianDirectClient.execute(req)}}
+                                    val results=jobs.associate{(opId,future)->val result=runCatching{future.get(45,java.util.concurrent.TimeUnit.SECONDS)}.getOrElse{future.cancel(true);GuardianDirectClient.Result(Status.FAILED,"Read unavailable: "+it.message)};opId to ((if(result.status==Status.COMPLETED)Status.COMPLETED else Status.FAILED) to result.message)}
+                                    handler.post{ synchronized(lock){
+                                        if(taskId!=id||activeExecutionId!=id)return@synchronized
+                                        val latest=VoiceTaskState.get()
+                                        val queue=OperationQueue.finishReadBatch(latest.queue,results)
+                                        VoiceTaskState.save(latest.copy(queue=queue))
+                                        guardianInFlight=false;activeExecutionId=""
+                                        update(if(state=="cancelling")"cancelled" else if(queue.all{it.status==Status.COMPLETED})"completed" else "failed",OperationQueue.summary(queue))
+                                    }}
+                                }
+                                return@Runnable
+                            }
                             val op=OperationQueue.next(ctx.operations,ctx.queue)
                             if(op==null){
                                 val all=ctx.queue.isNotEmpty()&&ctx.queue.all{it.status==Status.COMPLETED}
