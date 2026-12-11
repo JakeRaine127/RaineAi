@@ -9,7 +9,7 @@ import java.io.File
 /** Private, bounded local memory. Remember completed chat turns only; never execute remembered text. */
 object VoiceMemory {
     data class Turn(val user:String,val assistant:String)
-    private const val MAX_TURNS=12
+    private const val MAX_TURNS=40
     private fun file()=AtomicFile(File(ClawApplication.instance.filesDir,"voice-conversation-memory.json"))
     @Synchronized fun read():List<Turn> = try {
         val a=JSONArray(String(file().readFully(),Charsets.UTF_8))

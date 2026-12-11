@@ -16,6 +16,7 @@ import org.json.JSONObject
 import io.agents.pokeclaw.agent.VoiceIntentRouter
 import io.agents.pokeclaw.agent.VoiceTaskState
 import io.agents.pokeclaw.agent.RaineVocabulary
+import io.agents.pokeclaw.agent.NaturalVoiceRouter
 import io.agents.pokeclaw.agent.VoiceMemory
 import io.agents.pokeclaw.agent.TaskPlanEditor
 import io.agents.pokeclaw.agent.StructuredTaskPlan
@@ -147,7 +148,8 @@ class RaineTaskProvider : ContentProvider() {
                 return snapshot()
             }
             if (method != "submitTask") return failure("Unknown operation")
-            val input = RaineVocabulary.normalize(extras?.getString("text")?.trim().orEmpty())
+            val rawInput = extras?.getString("text")?.trim().orEmpty()
+            val input = RaineVocabulary.normalize(rawInput)
             if (input.isEmpty() || input.length > 4000) return failure("Invalid task")
             if (!KVUtils.hasLlmConfig() || KVUtils.getLlmProvider() != "LOCAL") return failure("Configure the on-device model in Raine AI first")
             if(state=="recovery_required"){
@@ -160,8 +162,11 @@ class RaineTaskProvider : ContentProvider() {
             if (state in setOf("queued","running","pausing","paused","cancelling") || appViewModel.taskOrchestrator.externalEngineBusy()) return failure("Another AI task is running")
             val context=VoiceTaskState.get()
             val originalDecision=VoicePlanningCommands.decide(input,context.planningActive)
-            val immediate=originalDecision.action==Action.CHAT && (RaineVocabulary.docs(input)!=null || GuardianDirectRoute.resolve(input)!=null)
-            val decision=if(immediate)VoicePlanningCommands.Decision(Action.BEGIN,input) else originalDecision
+            val previous=if(context.stage==Stage.COMPLETED)context.operations.filter{op->context.queue.any{it.operationId==op.id&&it.status==Status.COMPLETED}}.map{it.instruction}else emptyList()
+            val resolved=if(originalDecision.action==Action.CHAT)NaturalVoiceRouter.resolve(input,previous)else NaturalVoiceRouter.Resolution(input)
+            val command=resolved.command
+            val immediate=originalDecision.action==Action.CHAT && resolved.clarification==null && (RaineVocabulary.docs(command)!=null || GuardianDirectRoute.resolve(command)!=null)
+            val decision=if(immediate)VoicePlanningCommands.Decision(Action.BEGIN,command) else originalDecision
             fun acknowledge(message:String):Bundle {
                 taskId="raine_voice_"+UUID.randomUUID().toString()
                 mode=VoiceIntentRouter.Mode.CHAT
@@ -169,6 +174,7 @@ class RaineTaskProvider : ContentProvider() {
                 // Planning acknowledgements must not overwrite execution recovery records.
                 return snapshot()
             }
+            resolved.clarification?.let{return acknowledge(it)}
             if(input.trim().trimEnd('.','!','?').equals("clear conversation memory",true)) {
                 if(!VoiceChat.clearMemory())return failure("Conversation is busy")
                 return acknowledge("Conversation memory cleared. Saved task context is unchanged.")
@@ -220,12 +226,12 @@ class RaineTaskProvider : ContentProvider() {
                     if(context.instructions.isEmpty()) "." else "\n"+(if(context.operations.isNotEmpty()) StructuredTaskPlan.Plan(context.operations).describe() else StructuredTaskPlan.build(context.instructions).describe()))
                 Action.BEGIN -> {
                     if(!immediate && (context.stage!=Stage.PLANNING || context.instructions.isEmpty()))return acknowledge("No task instructions saved. Say perform this task first.")
-                    val plan=try { StructuredTaskPlan.build(if(immediate)listOf(input) else context.instructions) } catch(e:IllegalArgumentException){ return failure(e.message ?: "Invalid plan") }
+                    val plan=try { StructuredTaskPlan.build(if(immediate)listOf(command) else context.instructions) } catch(e:IllegalArgumentException){ return failure(e.message ?: "Invalid plan") }
                     text=plan.executionPrompt()
                     mode=VoiceIntentRouter.Mode.AUTOMATION
-                    VoiceTaskState.save(context.copy(instructions=if(immediate)listOf(input) else context.instructions,stage=Stage.EXECUTING,taskId=id,planningActive=false,result="",operations=plan.operations,queue=OperationQueue.initialize(plan.operations)))
+                    VoiceTaskState.save(context.copy(instructions=if(immediate)listOf(command) else context.instructions,stage=Stage.EXECUTING,taskId=id,planningActive=false,result="",operations=plan.operations,queue=OperationQueue.initialize(plan.operations)))
                 }
-                Action.CHAT -> { if(RaineVocabulary.actionLike(input))return acknowledge("No action has been performed. I could not match that request to a supported operation. Use an exact command or say perform this task to plan it."); mode=VoiceIntentRouter.Mode.CHAT }
+                Action.CHAT -> { NaturalVoiceRouter.unsupportedReply(input)?.let{return acknowledge(it)}; mode=VoiceIntentRouter.Mode.CHAT }
             }
             taskId=id
             state="queued"; detail="Waiting for local model"
