@@ -190,6 +190,36 @@ object LocalModelManager {
         }
     }
 
+    fun transferModel(context:Context,model:ModelInfo,uri:android.net.Uri,export:Boolean,progress:(Long,Long)->Unit):String {
+        val resolver=context.contentResolver
+        val target=File(getModelDir(context),model.fileName)
+        val temp=File(getModelDir(context),model.fileName+".importing")
+        fun copy(input:java.io.InputStream,output:java.io.OutputStream,total:Long):Pair<Long,String>{
+            val digest=java.security.MessageDigest.getInstance("SHA-256");val buffer=ByteArray(1024*1024);var n=0L
+            input.use{source->output.use{sink->while(true){val count=source.read(buffer);if(count<0)break;sink.write(buffer,0,count);digest.update(buffer,0,count);n+=count;progress(n,total)}}}
+            return n to digest.digest().joinToString(""){"%02x".format(it)}
+        }
+        fun hash(input:java.io.InputStream):Pair<Long,String>{
+            val digest=java.security.MessageDigest.getInstance("SHA-256");val buffer=ByteArray(1024*1024);var n=0L
+            input.use{while(true){val count=it.read(buffer);if(count<0)break;digest.update(buffer,0,count);n+=count}}
+            return n to digest.digest().joinToString(""){"%02x".format(it)}
+        }
+        if(export){
+            require(target.isFile&&target.length()>0){"Model missing"}
+            val written=copy(target.inputStream(),requireNotNull(resolver.openOutputStream(uri,"wt")),target.length())
+            require(written.first==target.length()&&hash(requireNotNull(resolver.openInputStream(uri)))==written){"Export verification failed"}
+            return "Export verified: "+written.first+" bytes; SHA-256 "+written.second
+        }
+        require(!target.exists()){"Remove existing inactive model before importing"}
+        try{
+            val copied=copy(requireNotNull(resolver.openInputStream(uri)),temp.outputStream(),model.sizeBytes)
+            require(copied.first in (model.sizeBytes*9/10)..(model.sizeBytes*11/10)){"Unexpected model size"}
+            require(hash(temp.inputStream())==copied){"Import verification failed"}
+            require(!target.exists()&&temp.renameTo(target)){"Cannot publish imported model"}
+            return "Import copied and verified; select Use to load model."
+        }finally{temp.delete()}
+    }
+
     /**
      * Delete a downloaded model to free space.
      */

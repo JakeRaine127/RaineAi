@@ -2,10 +2,19 @@ package io.agents.pokeclaw.agent
 
 /** Exact, whole-operation allowlist. Never infer mutations or strip conditions. */
 object GuardianDirectRoute {
-    data class Request(val method:String,val argument:String?=null,val mutation:Boolean=false)
+    data class Request(val method:String,val argument:String?=null,val mutation:Boolean=false,val args:String="{}")
     fun resolve(instruction:String):Request? {
         val text=instruction.trim().lowercase(java.util.Locale.ROOT).trimEnd('.','?','!').replace(Regex("""\s+""")," ").removePrefix("please ")
         Regex("""restart (?:the |my )?(discovery|audit|market) worker if (?:it(?:'s| is) )?offline""").matchEntire(text)?.let{return Request("restartIfOffline",it.groupValues[1],true)}
+        fun setting(id:String,args:org.json.JSONObject)=Request("executeCapability",id,true,args.toString())
+        if(text in setOf("check capabilities","list capabilities","check integration health"))return Request("getCapabilities")
+        Regex("""set (?:screen )?brightness to (\d{1,3})(?: percent|%)""").matchEntire(text)?.let{val n=it.groupValues[1].toInt();if(n in 0..100)return setting("display.brightness.set",org.json.JSONObject().put("value",(n*255+50)/100))}
+        Regex("""(?:set|turn) (?:auto brightness|adaptive brightness|auto rotation|screen rotation) (?:to )?(on|off)""").matchEntire(text)?.let{return setting(if(text.contains("brightness"))"display.adaptive.set" else "display.rotation.set",org.json.JSONObject().put("enabled",it.groupValues[1]=="on"))}
+        Regex("""set screen timeout to (\d{1,3}) seconds""").matchEntire(text)?.let{val n=it.groupValues[1].toInt();if(n in 15..600)return setting("display.timeout.set",org.json.JSONObject().put("milliseconds",n*1000))}
+        Regex("""set (?:media )?volume to (\d{1,2})""").matchEntire(text)?.let{return setting("audio.volume.set",org.json.JSONObject().put("value",it.groupValues[1].toInt()))}
+        Regex("""set ringer to (silent|vibrate|normal)""").matchEntire(text)?.let{return setting("audio.ringer.set",org.json.JSONObject().put("mode",listOf("silent","vibrate","normal").indexOf(it.groupValues[1])))}
+        Regex("""turn (?:do not disturb|dnd) (on|off)""").matchEntire(text)?.let{return setting("audio.dnd.set",org.json.JSONObject().put("filter",if(it.groupValues[1]=="on")3 else 1))}
+        Regex("""(?:check|get) app info for ([a-z][a-z0-9_.]+)""").matchEntire(text)?.let{return Request("executeCapability","apps.info",args=org.json.JSONObject().put("package",it.groupValues[1]).toString())}
         val cap=when(text){
             "check battery","check my battery","check battery level","get battery level","what is my battery level","check battery percentage"->"device.battery"
             "check memory","check ram","check available memory","check phone memory"->"device.memory"

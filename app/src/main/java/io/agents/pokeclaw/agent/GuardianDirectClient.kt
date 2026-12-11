@@ -54,15 +54,20 @@ object GuardianDirectClient {
                 val available=(0 until entries.length()).any { i -> val e=entries.getJSONObject(i);e.optString("id")==req.argument&&e.optBoolean("available") }
                 if(!available)return Result(OperationQueue.Status.FAILED,"Guardian capability unavailable: "+req.argument)
             }
-            val before=if(req.mutation)liveWorkers() ?: return Result(OperationQueue.Status.FAILED,"Cannot verify worker state before execution; Guardian live health required") else null
+            val before=if(req.mutation&&req.method!="executeCapability")liveWorkers() ?: return Result(OperationQueue.Status.FAILED,"Cannot verify worker state before execution; Guardian live health required") else null
             invoked=true
-            val reply=resolver.call(uri,req.method,req.argument,Bundle().apply{putString("json","{}")})
+            val reply=resolver.call(uri,req.method,req.argument,Bundle().apply{putString("json",req.args)})
             if(reply==null)return Result(if(req.mutation)OperationQueue.Status.UNKNOWN else OperationQueue.Status.FAILED,"Guardian returned no response")
             val raw=reply.getString("json").orEmpty()
             if(!reply.getBoolean("ok"))return Result(if(req.mutation)OperationQueue.Status.UNKNOWN else OperationQueue.Status.FAILED,raw.ifBlank{"Guardian rejected request"})
             if(reply.getInt("apiVersion")!=1)return Result(if(req.mutation)OperationQueue.Status.UNKNOWN else OperationQueue.Status.FAILED,"Unsupported Guardian API version")
             val data=JSONObject(raw)
             if(req.method=="getWorkers" && !data.optBoolean("snapshotFresh"))return Result(OperationQueue.Status.FAILED,"Guardian worker status is stale; no current worker health confirmed")
+            if(req.mutation&&req.method=="executeCapability"){
+                val wanted=JSONObject(req.args)
+                val verified=data.optBoolean("verified",false)
+                return Result(if(verified)OperationQueue.Status.COMPLETED else OperationQueue.Status.UNKNOWN,if(verified)"Verified setting: "+data.toString() else "Setting response not verified: "+data.toString())
+            }
             if(req.mutation&&before!=null){
                 val deadline=android.os.SystemClock.elapsedRealtime()+75000L
                 do{

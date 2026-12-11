@@ -33,6 +33,31 @@ class LlmConfigActivity : BaseActivity() {
 
     private val executor = Executors.newSingleThreadExecutor()
     private var isDownloading = false
+    private var transferModel:LocalModelManager.ModelInfo?=null
+    private var transferExport=false
+    private val transferPicker=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()){ result ->
+        val model=transferModel
+        val uri=result.data?.data
+        if(result.resultCode==android.app.Activity.RESULT_OK&&model!=null&&uri!=null)transfer(model,uri,transferExport)
+    }
+    private fun chooseTransfer(model:LocalModelManager.ModelInfo,export:Boolean){
+        if(isDownloading)return
+        transferModel=model;transferExport=export
+        val intent=android.content.Intent(if(export)android.content.Intent.ACTION_CREATE_DOCUMENT else android.content.Intent.ACTION_OPEN_DOCUMENT).apply{
+            addCategory(android.content.Intent.CATEGORY_OPENABLE);type=if(export)"application/octet-stream" else "*/*"
+            if(export)putExtra(android.content.Intent.EXTRA_TITLE,model.fileName)
+        }
+        transferPicker.launch(intent)
+    }
+    private fun transfer(model:LocalModelManager.ModelInfo,uri:android.net.Uri,export:Boolean){
+        if(isDownloading)return
+        isDownloading=true
+        val progress=android.app.ProgressDialog(this).apply{setTitle(if(export)"Export model" else "Import model");setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL);max=100;setCancelable(false);show()}
+        executor.submit{
+            val result=runCatching{LocalModelManager.transferModel(this,model,uri,export){n,total->runOnUiThread{progress.progress=if(total>0)(n*100/total).toInt().coerceIn(0,100) else 0}}}
+            runOnUiThread{isDownloading=false;progress.dismiss();Toast.makeText(this,result.getOrElse{"Transfer failed: "+it.message},Toast.LENGTH_LONG).show();if(result.isSuccess)recreate()}
+        }
+    }
     private var selectedProvider: CloudProvider = CloudProvider.OPENAI
     private var selectedModelId: String = ""
 
@@ -269,6 +294,14 @@ class LlmConfigActivity : BaseActivity() {
             modelList.addView(card)
         }
 
+        models.forEach{model->
+            val downloaded=LocalModelManager.isModelDownloaded(this,model)
+            modelList.addView(TextView(this).apply{
+                text=(if(downloaded)"Export " else "Import ")+model.displayName
+                setTextColor(tc.aiText);setPadding(dp(12),dp(10),dp(12),dp(10))
+                setOnClickListener{chooseTransfer(model,downloaded)}
+            })
+        }
         // Storage info
         updateStorageInfo()
 
