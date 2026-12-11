@@ -120,7 +120,7 @@ object LocalModelManager {
                 .build()
 
             // Support resume
-            val existingBytes = if (tempFile.exists()) tempFile.length() else 0L
+            var existingBytes = if (tempFile.exists()) tempFile.length() else 0L
 
             val requestBuilder = Request.Builder().url(model.url)
             if (existingBytes > 0) {
@@ -135,6 +135,8 @@ object LocalModelManager {
                 return
             }
 
+            if(response.code==200)existingBytes=0L
+            if(response.code==206){require(response.header("Content-Range")?.startsWith("bytes $existingBytes-")==true){"Invalid resume range"}}
             val totalBytes = if (response.code == 206) {
                 // Partial content — total size from Content-Range header
                 val contentRange = response.header("Content-Range")
@@ -175,8 +177,9 @@ object LocalModelManager {
             }
 
             // Rename temp to final
-            if (targetFile.exists()) targetFile.delete()
-            tempFile.renameTo(targetFile)
+            require(downloadedBytes==totalBytes && tempFile.length()==downloadedBytes){"Incomplete model download"}
+            require(!targetFile.exists()){"Existing model will not be overwritten"}
+            require(tempFile.renameTo(targetFile)){"Could not publish model"}
 
             // Save model path to config
             KVUtils.setLocalModelPath(targetFile.absolutePath)

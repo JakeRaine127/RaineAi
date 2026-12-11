@@ -19,6 +19,7 @@ import io.agents.pokeclaw.agent.RaineVocabulary
 import io.agents.pokeclaw.agent.NaturalVoiceRouter
 import io.agents.pokeclaw.agent.ExecutionPlanning
 import io.agents.pokeclaw.agent.ExecutionHistory
+import io.agents.pokeclaw.agent.ExecutionVerification
 import io.agents.pokeclaw.agent.VoiceMemory
 import io.agents.pokeclaw.agent.TaskPlanEditor
 import io.agents.pokeclaw.agent.StructuredTaskPlan
@@ -64,14 +65,14 @@ class RaineTaskProvider : ContentProvider() {
                     mode=if(saved.optString("mode")=="CHAT") VoiceIntentRouter.Mode.CHAT else VoiceIntentRouter.Mode.AUTOMATION
                     state=saved.optString("state","idle")
                     detail=saved.optString("detail")
-                    if((state !in terminal && state!="idle") || VoiceTaskState.get().stage==Stage.RECOVERY_REQUIRED) {
+                    if((state !in terminal && state!="idle" && mode==VoiceIntentRouter.Mode.AUTOMATION) || VoiceTaskState.get().stage==Stage.RECOVERY_REQUIRED) {
                         state="recovery_required"
                         detail="Previous task saved, but live engine was lost. Review recovery record; no automatic replay."
                         TaskJournal.update(saved.optString("id")) { it.put("state",state).put("detail",detail) }
                     }
                 }
             }
-            if(VoiceTaskState.get().stage==Stage.RECOVERY_REQUIRED && state=="idle"){taskId=VoiceTaskState.get().taskId;mode=VoiceIntentRouter.Mode.AUTOMATION;state="recovery_required";detail="Saved execution requires review; no automatic replay."}
+            if(VoiceTaskState.get().stage==Stage.RECOVERY_REQUIRED && state!="recovery_required"){taskId=VoiceTaskState.get().taskId;mode=VoiceIntentRouter.Mode.AUTOMATION;state="recovery_required";detail="Saved execution requires review; no automatic replay."}
             fun persist() { TaskJournal.update(activeExecutionId.ifBlank{taskId}) { it.put("state",state).put("detail",detail) }; if(mode==VoiceIntentRouter.Mode.AUTOMATION) VoiceTaskState.execution(taskId,state,detail) }
             if(method=="clearConversationMemory") {
                 if(state in setOf("queued","running","pausing","paused","cancelling"))return failure("Wait for the active request to finish")
@@ -243,10 +244,10 @@ class RaineTaskProvider : ContentProvider() {
             Handler(Looper.getMainLooper()).post {
                 fun update(next: String, message: String) = synchronized(lock) {
                     if (taskId == id && state !in terminal) {
-                        if(state=="cancelling") { if(next in terminal) { state="cancelled"; detail="Task cancelled" } }
+                        if(state=="cancelling") { if(next in terminal || next=="recovery_required") { state=if(next=="recovery_required")next else "cancelled"; detail=message.take(8000) } }
                         else if(state !in setOf("pausing","paused") || next in terminal) { state=next; detail=message.take(8000) }
-                        TaskJournal.update(id) { it.put("state",state).put("detail",detail) }
-                        if(mode==VoiceIntentRouter.Mode.AUTOMATION) { VoiceTaskState.execution(id,state,detail); if(state in terminal)runCatching{ExecutionHistory.record(id,state,VoiceTaskState.get())} }
+                        TaskJournal.update(activeExecutionId.ifBlank{id}) { it.put("state",state).put("detail",detail) }
+                        if(mode==VoiceIntentRouter.Mode.AUTOMATION) { VoiceTaskState.execution(id,state,detail); if(state in terminal||state=="recovery_required")runCatching{ExecutionHistory.record(id,state,VoiceTaskState.get())} }
                     }
                 }
                 try {
@@ -311,15 +312,15 @@ class RaineTaskProvider : ContentProvider() {
                                             val cancelling=state=="cancelling"
                                             val pausing=state=="pausing"
                                             val latest=VoiceTaskState.get()
-                                            val status=if(ok)Status.COMPLETED else if(docs.action.startsWith("docs.")||docs.action.startsWith("projects.write.")||docs.action in setOf("projects.complete","projects.reopen"))Status.UNKNOWN else Status.FAILED
+                                            val status=ExecutionVerification.status(docs.action,ok,result)
                                             var queue=OperationQueue.finish(latest.queue,op.id,status,result)
                                             if(cancelling)queue=OperationQueue.stop(queue)
                                             VoiceTaskState.save(latest.copy(queue=queue))
                                             TaskJournal.update(executionId){it.put("state",status.name.lowercase()).put("detail",result.take(4000))}
                                             activeExecutionId=""
-                                            if(cancelling)update("cancelled",OperationQueue.summary(queue))
-                                            else if(status==Status.UNKNOWN){update("failed",OperationQueue.summary(queue));state="recovery_required";VoiceTaskState.execution(id,state,detail)}
-                                            else if(!ok)update("failed",OperationQueue.summary(queue))
+                                            if(status==Status.UNKNOWN)update("recovery_required",OperationQueue.summary(queue))
+                                            else if(cancelling)update("cancelled",OperationQueue.summary(queue))
+                                            else if(status!=Status.COMPLETED)update("failed",OperationQueue.summary(queue))
                                             else if(queue.all{it.status==Status.COMPLETED})update("completed",OperationQueue.summary(queue))
                                             else {if(pausing){state="paused";detail="Queue paused after document operation";persist()};handler.postDelayed(dispatch,100)}
                                         }
@@ -352,8 +353,8 @@ class RaineTaskProvider : ContentProvider() {
                                             VoiceTaskState.save(latest.copy(queue=queue))
                                             TaskJournal.update(executionId){it.put("state",result.status.name.lowercase()).put("detail",result.message)}
                                             guardianInFlight=false;activeExecutionId=""
-                                            if(cancelling)update("cancelled",OperationQueue.summary(queue))
-                                            else if(result.status==Status.UNKNOWN){update("failed",OperationQueue.summary(queue));state="recovery_required";VoiceTaskState.execution(id,state,detail)}
+                                            if(result.status==Status.UNKNOWN)update("recovery_required",OperationQueue.summary(queue))
+                                            else if(cancelling)update("cancelled",OperationQueue.summary(queue))
                                             else if(result.status!=Status.COMPLETED)update("failed",OperationQueue.summary(queue))
                                             else if(queue.all{it.status==Status.COMPLETED})update("completed",OperationQueue.summary(queue))
                                             else {
@@ -399,7 +400,7 @@ class RaineTaskProvider : ContentProvider() {
                                         VoiceTaskState.save(latest.copy(queue=queue))
                                         TaskJournal.update(executionId){it.put("state",outcome.name.lowercase()).put("detail",message)}
                                         activeExecutionId=""
-                                        if(outcome==Status.UNKNOWN){update("failed",OperationQueue.summary(queue));state="recovery_required";VoiceTaskState.execution(id,state,detail)}
+                                        if(outcome==Status.UNKNOWN){update("recovery_required",OperationQueue.summary(queue))}
                                         else if(outcome!=Status.COMPLETED){update(if(outcome==Status.CANCELLED)"cancelled" else "failed",OperationQueue.summary(queue))}
                                         else if(queue.all{it.status==Status.COMPLETED})update("completed",OperationQueue.summary(queue))
                                         else {if(state=="pausing"){state="paused";detail="Queue paused between operations";persist()};handler.postDelayed(dispatch,100)}
@@ -411,7 +412,7 @@ class RaineTaskProvider : ContentProvider() {
                                 val queue=OperationQueue.finish(latest.queue,op.id,Status.UNKNOWN,e.message?:"Dispatch outcome unknown")
                                 VoiceTaskState.save(latest.copy(queue=queue))
                                 activeExecutionId=""
-                                update("failed",OperationQueue.summary(queue));state="recovery_required";VoiceTaskState.execution(id,state,detail)
+                                update("recovery_required",OperationQueue.summary(queue))
                             }
                         }
                     }
