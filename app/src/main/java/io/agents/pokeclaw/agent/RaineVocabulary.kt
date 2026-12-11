@@ -7,8 +7,8 @@ object RaineVocabulary {
         App("Raine AI","ai|a\\s*i|assistant","On-device Gemma chat, task planning, operation queue and contextual memory","Explicit task orchestration"),
         App("Raine Launcher","launcher|launch her","Android home, app drawer, shortcuts, project and hotel views, voice overlay, edge panels, music, notifications, day/night modes","Hosts Docs bridge; other panels are UI features"),
         App("Raine Guardian","guardian|guard ian","Native device monitoring and worker supervision, recovery, logs, battery, RAM, storage, network, display and audio capabilities","Worker status/start/stop/restart/logs and supported device reads"),
-        App("Raine Docs","docs|docks|dox|dogs|documents","Local IndexedDB document editor in Raine Projects; create, edit, attach to projects, export HTML, delete with confirmation","List, title search, read and open only"),
-        App("Raine Projects","projects|project","Project and task management, deadlines, completion, schedules and deployment links","List projects, today tasks, project tasks, search tasks, complete/reopen named tasks"),
+        App("Raine Docs","docs|docks|dox|dogs|documents","Local IndexedDB document editor in Raine Projects; create, edit, attach to projects, export HTML, delete with confirmation","List, search, read, open, create, replace, append, rename, attach, detach, format and export; delete with explicit confirmation"),
+        App("Raine Projects","projects|project","Project and task management, deadlines, completion, schedules and deployment links","List, search, create, rename, notes, deadlines, priorities, complete/reopen tasks; delete empty projects or leaf tasks with explicit confirmation"),
         App("Raine Rota","rota|rotor|rotas","Royal Hotel shift PDF history, current week, hours and projected take-home payroll","No dedicated data bridge yet"),
         App("Raine Trading","trading|market","Market worker, historical calibration, strategy portfolios, open and closed simulated positions, P/L and diagnostics; paper trading only","Worker lifecycle via Guardian; market scan status, signals, portfolio balances and positions via Launcher"),
         App("Raine Outreach","outreach|out reach|cold reach","Company discovery and CSV imports, qualification, website audits, email audit, cold email review, replies and do-not-contact management","Worker lifecycle via Guardian; import/audit counts, prospects, title search and reply metadata via Launcher"),
@@ -51,6 +51,24 @@ object RaineVocabulary {
     data class DocsRequest(val action:String,val query:String="")
     fun docs(text:String):DocsRequest? {
         val s=normalize(text).trim().replace(Regex("""^(?:(?:okay|ok|yeah|right|please|go ahead and|can you|could you|would you)\s+)+""",RegexOption.IGNORE_CASE),"").trimEnd('.','?','!')
+        fun write(action:String,vararg fields:Pair<String,Any>):DocsRequest = DocsRequest(action,org.json.JSONObject().apply{fields.forEach{(k,v)->put(k,v)}}.toString())
+        fun match(pattern:String)=Regex(pattern,RegexOption.IGNORE_CASE).matchEntire(s)
+        match("""create (?:(?:a|an) )?(?:new )?(?:unassigned )?document (?:called|named) (.+?) (?:containing|with content) (.+)""")?.let{return write("docs.create","title" to it.groupValues[1].trim('"'),"content" to it.groupValues[2].trim('"'))}
+        match("""create (?:(?:a|an) )?(?:new )?(?:unassigned )?document (?:containing|that says|with text) (.+)""")?.let{val body=it.groupValues[1].trim('"');return write("docs.create","title" to body.take(100),"content" to body)}
+        match("""create (?:(?:a|an) )?(?:new )?(?:unassigned )?document (?:called|named) (.+)""")?.let{return write("docs.create","title" to it.groupValues[1].trim('"'),"content" to "")}
+        match("""(replace|append) (?:content (?:of|to) )?document (.+?) with (.+)""")?.let{return write(if(it.groupValues[1].equals("append",true))"docs.append" else "docs.replace","title" to it.groupValues[2].trim('"'),"content" to it.groupValues[3].trim('"'))}
+        match("""rename document (.+?) to (.+)""")?.let{return write("docs.rename","title" to it.groupValues[1].trim('"'),"newTitle" to it.groupValues[2].trim('"'))}
+        match("""(attach|detach) document (.+?) (?:to|from) project (.+)""")?.let{return write("docs."+it.groupValues[1].lowercase(),"title" to it.groupValues[2].trim('"'),"project" to it.groupValues[3].trim('"'))}
+        match("""format document (.+?) as (bold|italic|underline|heading)""")?.let{return write("docs.format","title" to it.groupValues[1].trim('"'),"format" to it.groupValues[2].lowercase())}
+        match("""export document (.+)""")?.let{return write("docs.export","title" to it.groupValues[1].trim('"'))}
+        match("""confirm delete document (.+)""")?.let{return write("docs.delete","title" to it.groupValues[1].trim('"'),"confirm" to true)}
+        match("""create (?:a )?(?:new )?project (?:called |named )?(.+)""")?.let{return write("projects.write.createProject","title" to it.groupValues[1].trim('"'))}
+        match("""create (?:a )?(?:new )?task (?:called |named )?(.+?) in (?:project )?(.+)""")?.let{return write("projects.write.createTask","title" to it.groupValues[1].trim('"'),"project" to it.groupValues[2].trim('"'))}
+        match("""rename (project|task) (.+?) to (.+)""")?.let{return write("projects.write."+it.groupValues[1].lowercase()+"Rename","title" to it.groupValues[2].trim('"'),"value" to it.groupValues[3].trim('"'))}
+        match("""set (project|task) (.+?) deadline to (\d{4}-\d{2}-\d{2})""")?.let{return write("projects.write."+it.groupValues[1].lowercase()+"Deadline","title" to it.groupValues[2].trim('"'),"value" to it.groupValues[3])}
+        match("""set (project|task) (.+?) priority to (low|normal|high|urgent)""")?.let{return write("projects.write."+it.groupValues[1].lowercase()+"Priority","title" to it.groupValues[2].trim('"'),"value" to it.groupValues[3].lowercase().replaceFirstChar{c->c.uppercase()})}
+        match("""set (project|task) (.+?) notes to (.+)""")?.let{return write("projects.write."+it.groupValues[1].lowercase()+"Notes","title" to it.groupValues[2].trim('"'),"value" to it.groupValues[3].trim('"'))}
+        match("""confirm delete (project|task) (.+)""")?.let{return write("projects.write."+it.groupValues[1].lowercase()+"Delete","title" to it.groupValues[2].trim('"'),"confirm" to true)}
         if(Regex("""(?:list|show|check) (?:my |all |all my )?(?:documents|docs)(?: in| on| from) Raine Docs|(?:list|show|check) (?:my )?Raine Docs(?: documents)?""",RegexOption.IGNORE_CASE).matches(s))return DocsRequest("list")
         Regex("""(?:search|find)(?: in)? Raine Docs for (.+)""",RegexOption.IGNORE_CASE).matchEntire(s)?.let{return DocsRequest("search",it.groupValues[1].trim())}
         Regex("""(read|open) (?:the )?(?:document )?(.+?) (?:in|from|on) Raine Docs""",RegexOption.IGNORE_CASE).matchEntire(s)?.let{return DocsRequest(it.groupValues[1].lowercase(),it.groupValues[2].trim().trim('"'))}

@@ -301,7 +301,7 @@ class RaineTaskProvider : ContentProvider() {
                                             val cancelling=state=="cancelling"
                                             val pausing=state=="pausing"
                                             val latest=VoiceTaskState.get()
-                                            val status=if(ok)Status.COMPLETED else if(docs.action in setOf("projects.complete","projects.reopen"))Status.UNKNOWN else Status.FAILED
+                                            val status=if(ok)Status.COMPLETED else if(docs.action.startsWith("docs.")||docs.action.startsWith("projects.write.")||docs.action in setOf("projects.complete","projects.reopen"))Status.UNKNOWN else Status.FAILED
                                             var queue=OperationQueue.finish(latest.queue,op.id,status,result)
                                             if(cancelling)queue=OperationQueue.stop(queue)
                                             VoiceTaskState.save(latest.copy(queue=queue))

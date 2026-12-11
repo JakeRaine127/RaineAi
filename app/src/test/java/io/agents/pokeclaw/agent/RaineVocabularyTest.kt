@@ -24,5 +24,13 @@ class RaineVocabularyTest {
         assertEquals("Raine Docs",RaineVocabulary.normalize("rain dogs"))
         assertTrue(RaineVocabulary.actionLike("Create a new document"))
     }
+    @Test fun writeRoutes(){
+        assertEquals("docs.create",RaineVocabulary.docs("Create an unassigned document containing Test two".replace("an ","a "))?.action)
+        assertEquals("docs.append",RaineVocabulary.docs("Append document Notes with Hello")?.action)
+        assertEquals("projects.write.createTask",RaineVocabulary.docs("Create task Test in project Raine Launcher")?.action)
+        assertEquals("projects.write.taskDeadline",RaineVocabulary.docs("Set task Test deadline to 2027-01-01")?.action)
+        assertNull(RaineVocabulary.docs("Delete document Notes"))
+        assertEquals("docs.delete",RaineVocabulary.docs("Confirm delete document Notes")?.action)
+    }
     @Test fun routes(){assertEquals("list",RaineVocabulary.docs("List my Raine Docs")?.action);assertEquals("Notes",RaineVocabulary.docs("Read Notes in Raine Docs")?.query);assertNull(RaineVocabulary.docs("Delete Notes in Raine Docs"))}
 }
