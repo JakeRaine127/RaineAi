@@ -156,9 +156,11 @@ class RaineTaskProvider : ContentProvider() {
             val input = RaineVocabulary.normalize(rawInput)
             if (input.isEmpty() || input.length > 4000) return failure("Invalid task")
             if (!KVUtils.hasLlmConfig() || KVUtils.getLlmProvider() != "LOCAL") return failure("Configure the on-device model in Raine AI first")
-            if(state=="recovery_required"){
+            val resumeSaved=state=="recovery_required" && input.trim().trimEnd('.','!','?').equals("resume verified task",true)
+            if(resumeSaved&&!OperationQueue.canResume(VoiceTaskState.get().queue))return failure("Cannot resume: unfinished execution includes uncertain or failed operations. Review the record first.")
+            if(state=="recovery_required"&&!resumeSaved){
                 when(input.trim().trimEnd('.','!','?').lowercase(java.util.Locale.ROOT)){
-                    "task status","show task plan","review recovery" -> return snapshot().apply { putString("message","Recovery required. No actions replayed.\n"+OperationQueue.summary(VoiceTaskState.get().queue)+"\nSay discard task to abandon the remaining work.") }
+                    "task status","show task plan","review recovery" -> return snapshot().apply { putString("message","Recovery required. No actions replayed.\n"+OperationQueue.summary(VoiceTaskState.get().queue)+"\nSay resume verified task to continue only if all dispatched operations are verified, or discard task to abandon the remaining work.") }
                     "discard task","cancel task" -> {val saved=VoiceTaskState.get();VoiceTaskState.save(saved.copy(stage=Stage.CANCELLED,queue=OperationQueue.stop(saved.queue),planningActive=false));state="cancelled";detail="Saved task discarded. Uncertain outcomes retained.";persist();return snapshot()}
                     else -> return failure("Review recovery or discard task before continuing")
                 }
@@ -172,7 +174,7 @@ class RaineTaskProvider : ContentProvider() {
             val parallel=if(originalDecision.action==Action.CHAT && resolved.clarification==null)ExecutionPlanning.parallelReads(command)else null
             val automaticPlan=if(originalDecision.action==Action.CHAT && resolved.clarification==null)parallel?:ExecutionPlanning.directPlan(command)else null
             val immediate=automaticPlan!=null
-            val decision=if(immediate)VoicePlanningCommands.Decision(Action.BEGIN,command) else originalDecision
+            val decision=if(resumeSaved||immediate)VoicePlanningCommands.Decision(Action.BEGIN,command) else originalDecision
             fun acknowledge(message:String):Bundle {
                 taskId="raine_voice_"+UUID.randomUUID().toString()
                 mode=VoiceIntentRouter.Mode.CHAT
@@ -187,7 +189,7 @@ class RaineTaskProvider : ContentProvider() {
                 return acknowledge("Conversation memory cleared. Saved task context is unchanged.")
             }
             var text=decision.text
-            val id="raine_voice_"+UUID.randomUUID().toString()
+            val id=if(resumeSaved)context.taskId else "raine_voice_"+UUID.randomUUID().toString()
             when(decision.action){
                 Action.START_PLAN -> {
                     if(context.stage==Stage.RECOVERY_REQUIRED)return failure("Review or discard the saved task before creating another.")
@@ -232,11 +234,11 @@ class RaineTaskProvider : ContentProvider() {
                 Action.STATUS -> return acknowledge("Task state: "+context.stage.name.lowercase().replace('_',' ')+
                     if(context.instructions.isEmpty()) "." else "\n"+(if(context.operations.isNotEmpty()) StructuredTaskPlan.Plan(context.operations).describe() else StructuredTaskPlan.build(context.instructions).describe()))
                 Action.BEGIN -> {
-                    if(!immediate && (context.stage!=Stage.PLANNING || context.instructions.isEmpty()))return acknowledge("No task instructions saved. Say perform this task first.")
-                    val plan=try { if(parallel!=null)ExecutionPlanning.parallelPlan(parallel)else StructuredTaskPlan.build(if(immediate)requireNotNull(automaticPlan) else context.instructions) } catch(e:IllegalArgumentException){ return failure(e.message ?: "Invalid plan") }
+                    if(!resumeSaved && !immediate && (context.stage!=Stage.PLANNING || context.instructions.isEmpty()))return acknowledge("No task instructions saved. Say perform this task first.")
+                    val plan=try { if(resumeSaved)StructuredTaskPlan.Plan(context.operations)else if(parallel!=null)ExecutionPlanning.parallelPlan(parallel)else StructuredTaskPlan.build(if(immediate)requireNotNull(automaticPlan) else context.instructions) } catch(e:IllegalArgumentException){ return failure(e.message ?: "Invalid plan") }
                     text=plan.executionPrompt()
                     mode=VoiceIntentRouter.Mode.AUTOMATION
-                    VoiceTaskState.save(context.copy(instructions=if(immediate)requireNotNull(automaticPlan) else context.instructions,stage=Stage.EXECUTING,taskId=id,planningActive=false,result="",operations=plan.operations,queue=OperationQueue.initialize(plan.operations)))
+                    VoiceTaskState.save(context.copy(instructions=if(immediate)requireNotNull(automaticPlan) else context.instructions,stage=Stage.EXECUTING,taskId=id,planningActive=false,result="",operations=plan.operations,queue=if(resumeSaved)context.queue else OperationQueue.initialize(plan.operations)))
                 }
                 Action.CHAT -> { NaturalVoiceRouter.unsupportedReply(input)?.let{return acknowledge(it)}; mode=VoiceIntentRouter.Mode.CHAT }
             }
@@ -325,15 +327,27 @@ class RaineTaskProvider : ContentProvider() {
                             update("running","Running "+op.id+": "+op.instruction)
                             val docs=RaineVocabulary.docs(op.instruction)
                             if(docs!=null){
-                                docsRequest=JSONObject().put("id",executionId).put("action",docs.action).put("query",docs.query)
+                                var attempt=0
+                                fun requestId()=executionId+"_r"+attempt
+                                docsRequest=JSONObject().put("id",requestId()).put("action",docs.action).put("query",docs.query)
                                 update("running","App integration: "+docs.action)
-                                docsCompletion={ok,result->
+                                lateinit var completion:(Boolean,String)->Unit
+                                fun armTimeout(){val request=requestId();handler.postDelayed({synchronized(lock){if(docsRequest?.optString("id")==request){val callback=docsCompletion;docsRequest=null;docsCompletion=null;callback?.invoke(false,"App integration did not respond. Open Launcher and sign into Raine Projects.")}}},45000)}
+                                completion={ok,result->
                                     handler.post {
                                         synchronized(lock){
                                             if(taskId!=id||activeExecutionId!=executionId)return@synchronized
                                             val cancelling=state=="cancelling"
                                             val pausing=state=="pausing"
                                             val latest=VoiceTaskState.get()
+                                            if(!ok&&!cancelling&&!pausing&&attempt<2&&ExecutionPlanning.readOnly(docs.action)&&ExecutionPlanning.retryable(result)){
+                                                attempt++
+                                                docsRequest=JSONObject().put("id",requestId()).put("action",docs.action).put("query",docs.query)
+                                                docsCompletion=completion
+                                                update("running","Retrying read-only integration ("+attempt+"/2)")
+                                                armTimeout()
+                                                return@synchronized
+                                            }
                                             val status=ExecutionVerification.status(docs.action,ok,result)
                                             var queue=OperationQueue.finish(latest.queue,op.id,status,result)
                                             if(cancelling)queue=OperationQueue.stop(queue)
@@ -348,14 +362,8 @@ class RaineTaskProvider : ContentProvider() {
                                         }
                                     }
                                 }
-                                handler.postDelayed({
-                                    synchronized(lock){
-                                        if(docsRequest?.optString("id")==executionId){
-                                            val callback=docsCompletion;docsRequest=null;docsCompletion=null
-                                            callback?.invoke(false,"App integration did not respond. Open Launcher and sign into Raine Projects.")
-                                        }
-                                    }
-                                },45000)
+                                docsCompletion=completion
+                                armTimeout()
                                 return@Runnable
                             }
                             val direct=GuardianDirectRoute.resolve(op.instruction)

@@ -28,6 +28,16 @@ object GuardianDirectClient {
         }
     }
     fun execute(req:GuardianDirectRoute.Request):Result {
+        if(req.method=="waitUntilOnline"){
+            val deadline=android.os.SystemClock.elapsedRealtime()+30000L
+            do{
+                val worker=liveWorkers()?.optJSONObject(req.argument.orEmpty())
+                if(worker?.optString("state")=="online"&&worker.optDouble("heartbeatAgeSeconds",Double.NaN) in 0.0..30.0)return Result(OperationQueue.Status.COMPLETED,"Worker online; fresh heartbeat verified")
+                if(worker?.optString("state")=="disabled")return Result(OperationQueue.Status.FAILED,"Worker disabled; not starting it")
+                Thread.sleep(1500)
+            }while(android.os.SystemClock.elapsedRealtime()<deadline)
+            return Result(OperationQueue.Status.FAILED,"Worker did not become online within the 30-second observation window")
+        }
         if(req.method=="restartIfOffline"){
             val worker=liveWorkers()?.optJSONObject(req.argument.orEmpty())?:return Result(OperationQueue.Status.FAILED,"Cannot verify current worker state")
             val state=worker.optString("state")

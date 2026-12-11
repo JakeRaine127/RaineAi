@@ -15,6 +15,9 @@ object GuardianDirectRoute {
         Regex("""set ringer to (silent|vibrate|normal)""").matchEntire(text)?.let{return setting("audio.ringer.set",org.json.JSONObject().put("mode",listOf("silent","vibrate","normal").indexOf(it.groupValues[1])))}
         Regex("""turn (?:do not disturb|dnd) (on|off)""").matchEntire(text)?.let{return setting("audio.dnd.set",org.json.JSONObject().put("filter",if(it.groupValues[1]=="on")3 else 1))}
         Regex("""(?:check|get) app info for ([a-z][a-z0-9_.]+)""").matchEntire(text)?.let{return Request("executeCapability","apps.info",args=org.json.JSONObject().put("package",it.groupValues[1]).toString())}
+        Regex("""if (?:the )?(discovery|audit|market) worker is offline,? (?:then )?restart (?:it|the worker)(?:,? (?:else|otherwise) (?:leave it alone|do nothing))?""").matchEntire(text)?.let{return Request("restartIfOffline",it.groupValues[1],true)}
+        Regex("""(?:check|wait for) (?:the )?(discovery|audit|market) worker until (?:it(?:'s| is) )?online""").matchEntire(text)?.let{return Request("waitUntilOnline",it.groupValues[1])}
+        Regex("""restart (?:the )?(discovery|audit|market) worker unless (?:it(?:'s| is) )?online""").matchEntire(text)?.let{return Request("restartIfOffline",it.groupValues[1],true)}
         val cap=when(text){
             "check battery","check my battery","check battery level","get battery level","what is my battery level","check battery percentage"->"device.battery"
             "check memory","check ram","check available memory","check phone memory"->"device.memory"
