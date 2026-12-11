@@ -18,6 +18,19 @@ object GuardianDirectRoute {
         Regex("""if (?:the )?(discovery|audit|market) worker is offline,? (?:then )?restart (?:it|the worker)(?:,? (?:else|otherwise) (?:leave it alone|do nothing))?""").matchEntire(text)?.let{return Request("restartIfOffline",it.groupValues[1],true)}
         Regex("""(?:check|wait for) (?:the )?(discovery|audit|market) worker until (?:it(?:'s| is) )?online""").matchEntire(text)?.let{return Request("waitUntilOnline",it.groupValues[1])}
         Regex("""restart (?:the )?(discovery|audit|market) worker unless (?:it(?:'s| is) )?online""").matchEntire(text)?.let{return Request("restartIfOffline",it.groupValues[1],true)}
+        if(text in setOf("check termux capabilities","list termux commands"))return Request("getTermuxCapabilities")
+        val termux=when(text){
+            "check termux","test termux","test termux connection"->"probe"
+            "check termux uptime","run termux uptime"->"uptime"
+            "check termux disk","check termux storage"->"disk"
+            "list termux processes","check termux processes"->"processes"
+            "check termux memory","check termux ram"->"memory"
+            "check termux python version","check python version"->"python-version"
+            "check termux node version","check node version"->"node-version"
+            "check termux git version","check git version"->"git-version"
+            else->null
+        }
+        if(termux!=null)return Request("runTermuxJob",termux)
         val cap=when(text){
             "check battery","check my battery","check battery level","get battery level","what is my battery level","check battery percentage"->"device.battery"
             "check memory","check ram","check available memory","check phone memory"->"device.memory"

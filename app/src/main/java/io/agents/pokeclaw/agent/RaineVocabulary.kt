@@ -13,7 +13,7 @@ object RaineVocabulary {
         App("Raine Trading","trading|market","Market worker, historical calibration, strategy portfolios, open and closed simulated positions, P/L and diagnostics; paper trading only","Worker lifecycle via Guardian; market scan status, signals, portfolio balances and positions via Launcher"),
         App("Raine Outreach","outreach|out reach|cold reach","Company discovery and CSV imports, qualification, website audits, email audit, cold email review, replies and do-not-contact management","Worker lifecycle via Guardian; import/audit counts, prospects, title search and reply metadata via Launcher"),
         App("Raine Industry","industry|industries","Web development business site, services, projects and contact enquiries","No dedicated data bridge yet"),
-        App("Raine Workers","workers|worker","Discovery finds companies; Audit analyses websites and discovers/validates emails; Market collects market data and runs simulated strategies in Termux","Guardian worker lifecycle and logs"),
+        App("Raine Workers","workers|worker","Discovery finds companies; Audit analyses websites and discovers/validates emails; Market collects market data and runs simulated strategies in Termux","Guardian worker lifecycle, logs and opt-in Termux diagnostic commands: uptime, disk, process list, memory and installed runtime versions"),
         App("Raine Today","today|today tasks","Today's scheduled project tasks, completion and adding tasks","No dedicated data bridge yet"),
         App("Raine Music","music","Launcher music playback controls","No dedicated data bridge yet"),
         App("Raine Vercel","vercel","Deployment status widget","No dedicated data bridge yet"),

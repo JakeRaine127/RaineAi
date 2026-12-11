@@ -27,7 +27,37 @@ object GuardianDirectClient {
             }
         }
     }
+    private fun termux(req:GuardianDirectRoute.Request):Result{
+        val id=java.util.UUID.randomUUID().toString()
+        val resolver=ClawApplication.instance.contentResolver
+        fun call(method:String,arg:String?,args:String="{}"):JSONObject{
+            val reply=resolver.call(uri,method,arg,Bundle().apply{putString("json",args)})?:throw IllegalStateException("Guardian unavailable")
+            check(reply.getInt("apiVersion")==1){"Unsupported Guardian API"}
+            val data=JSONObject(reply.getString("json").orEmpty())
+            check(reply.getBoolean("ok")){data.optString("error","Guardian rejected job")}
+            return data
+        }
+        var dispatched=false
+        return try{
+            val capabilities=call("getTermuxCapabilities",null)
+            if(!capabilities.optBoolean("enabled")||!capabilities.optBoolean("permission"))return Result(OperationQueue.Status.FAILED,"Enable AI diagnostic Termux jobs and grant Termux permission in Guardian")
+            dispatched=true
+            var row=call("startTermuxJob",req.argument,JSONObject().put("id",id).toString())
+            val deadline=android.os.SystemClock.elapsedRealtime()+48000L
+            while(row.optString("state")=="running"&&android.os.SystemClock.elapsedRealtime()<deadline){
+                Thread.sleep(750)
+                row=call("getTermuxJob",id)
+            }
+            val status=when(row.optString("state")){
+                "completed"->if(row.optInt("exitCode",-1)==0&&row.optInt("termuxError",-1)==0)OperationQueue.Status.COMPLETED else OperationQueue.Status.UNKNOWN
+                "failed"->OperationQueue.Status.FAILED
+                else->OperationQueue.Status.UNKNOWN
+            }
+            Result(status,"Termux job "+id+": "+row.toString())
+        }catch(e:Exception){Result(if(dispatched)OperationQueue.Status.UNKNOWN else OperationQueue.Status.FAILED,"Termux job "+id+": "+e.message)}
+    }
     fun execute(req:GuardianDirectRoute.Request):Result {
+        if(req.method=="runTermuxJob")return termux(req)
         if(req.method=="waitUntilOnline"){
             val deadline=android.os.SystemClock.elapsedRealtime()+30000L
             do{
