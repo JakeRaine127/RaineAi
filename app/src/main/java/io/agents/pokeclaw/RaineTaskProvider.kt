@@ -32,6 +32,7 @@ import io.agents.pokeclaw.agent.VoiceTaskState.Stage
 import io.agents.pokeclaw.agent.VoicePlanningCommands.Action
 import io.agents.pokeclaw.agent.llm.VoiceChat
 import java.util.concurrent.Executors
+import io.agents.pokeclaw.service.RaineExecutionService
 
 class RaineTaskProvider : ContentProvider() {
     companion object {
@@ -49,6 +50,7 @@ class RaineTaskProvider : ContentProvider() {
         private val readExecutor = Executors.newFixedThreadPool(4)
         private val chatExecutor = Executors.newSingleThreadExecutor()
         private val terminal = setOf("completed", "failed", "cancelled")
+        fun executionStatus(id:String):Pair<String,String>? = synchronized(lock){if(taskId==id&&mode==VoiceIntentRouter.Mode.AUTOMATION)state to detail else null}
     }
     override fun onCreate() = true
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
@@ -245,13 +247,18 @@ class RaineTaskProvider : ContentProvider() {
             taskId=id
             state="queued"; detail="Waiting for local model"
             TaskJournal.write(JSONObject().put("id",id).put("prompt",text).put("mode",mode.name).put("state",state).put("detail",detail).put("createdAt",System.currentTimeMillis()))
+            if(mode==VoiceIntentRouter.Mode.AUTOMATION&&!RaineExecutionService.start(c,id)){
+                state="failed";detail="Android blocked foreground execution. Open Raine AI or Launcher and retry. No action dispatched."
+                VoiceTaskState.execution(id,state,detail);persist()
+                return snapshot()
+            }
             Handler(Looper.getMainLooper()).post {
                 fun update(next: String, message: String) = synchronized(lock) {
                     if (taskId == id && state !in terminal) {
                         if(state=="cancelling") { if(next in terminal || next=="recovery_required") { state=if(next=="recovery_required")next else "cancelled"; detail=message.take(8000) } }
                         else if(state !in setOf("pausing","paused") || next in terminal || next=="recovery_required") { state=next; detail=message.take(8000) }
                         TaskJournal.update(activeExecutionId.ifBlank{id}) { it.put("state",state).put("detail",detail) }
-                        if(mode==VoiceIntentRouter.Mode.AUTOMATION) { VoiceTaskState.execution(id,state,detail); if(state in terminal||state=="recovery_required")runCatching{ExecutionHistory.record(id,state,VoiceTaskState.get())} }
+                        if(mode==VoiceIntentRouter.Mode.AUTOMATION) { VoiceTaskState.execution(id,state,detail); if(state in terminal||state=="recovery_required"){runCatching{ExecutionHistory.record(id,state,VoiceTaskState.get())};RaineExecutionService.stop(c)} }
                     }
                 }
                 try {

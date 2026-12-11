@@ -140,6 +140,9 @@
             android:exported="false"
             android:foregroundServiceType="specialUse" />
 
+        <service android:name=".service.RaineExecutionService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User initiated local assistant task execution"/>
+        </service>
         <!-- 定时守护 -->
         <service
             android:name=".service.KeepAliveJobService"
