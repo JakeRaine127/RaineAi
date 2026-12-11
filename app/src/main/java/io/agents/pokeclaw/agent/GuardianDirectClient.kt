@@ -28,6 +28,22 @@ object GuardianDirectClient {
         }
     }
     fun execute(req:GuardianDirectRoute.Request):Result {
+        if(req.method=="restartIfOffline"){
+            val worker=liveWorkers()?.optJSONObject(req.argument.orEmpty())?:return Result(OperationQueue.Status.FAILED,"Cannot verify current worker state")
+            val state=worker.optString("state")
+            if(state=="online"&&worker.optDouble("heartbeatAgeSeconds",Double.NaN) in 0.0..30.0)return Result(OperationQueue.Status.COMPLETED,"Worker already online; no restart needed")
+            if(state!="offline")return Result(OperationQueue.Status.FAILED,"Worker state is "+state+"; offline condition not verified")
+            return execute(GuardianDirectRoute.Request("restartWorker",req.argument,true))
+        }
+        var result=executeOnce(req)
+        if(!req.mutation)for(attempt in 1..2){
+            if(result.status!=OperationQueue.Status.FAILED||!ExecutionPlanning.retryable(result.message))break
+            Thread.sleep(500L*attempt)
+            result=executeOnce(req)
+        }
+        return result
+    }
+    private fun executeOnce(req:GuardianDirectRoute.Request):Result {
         var invoked=false
         return try {
             val resolver=ClawApplication.instance.contentResolver

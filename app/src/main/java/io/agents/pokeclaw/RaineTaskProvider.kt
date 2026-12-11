@@ -17,6 +17,8 @@ import io.agents.pokeclaw.agent.VoiceIntentRouter
 import io.agents.pokeclaw.agent.VoiceTaskState
 import io.agents.pokeclaw.agent.RaineVocabulary
 import io.agents.pokeclaw.agent.NaturalVoiceRouter
+import io.agents.pokeclaw.agent.ExecutionPlanning
+import io.agents.pokeclaw.agent.ExecutionHistory
 import io.agents.pokeclaw.agent.VoiceMemory
 import io.agents.pokeclaw.agent.TaskPlanEditor
 import io.agents.pokeclaw.agent.StructuredTaskPlan
@@ -165,7 +167,8 @@ class RaineTaskProvider : ContentProvider() {
             val previous=if(context.stage==Stage.COMPLETED)context.operations.filter{op->context.queue.any{it.operationId==op.id&&it.status==Status.COMPLETED}}.map{it.instruction}else emptyList()
             val resolved=if(originalDecision.action==Action.CHAT)NaturalVoiceRouter.resolve(input,previous)else NaturalVoiceRouter.Resolution(input)
             val command=resolved.command
-            val immediate=originalDecision.action==Action.CHAT && resolved.clarification==null && (RaineVocabulary.docs(command)!=null || GuardianDirectRoute.resolve(command)!=null)
+            val automaticPlan=if(originalDecision.action==Action.CHAT && resolved.clarification==null)ExecutionPlanning.directPlan(command)else null
+            val immediate=automaticPlan!=null
             val decision=if(immediate)VoicePlanningCommands.Decision(Action.BEGIN,command) else originalDecision
             fun acknowledge(message:String):Bundle {
                 taskId="raine_voice_"+UUID.randomUUID().toString()
@@ -174,6 +177,7 @@ class RaineTaskProvider : ContentProvider() {
                 // Planning acknowledgements must not overwrite execution recovery records.
                 return snapshot()
             }
+            if(input.trim().trimEnd('.','!','?').equals("task history",true))return acknowledge(ExecutionHistory.summary())
             resolved.clarification?.let{return acknowledge(it)}
             if(input.trim().trimEnd('.','!','?').equals("clear conversation memory",true)) {
                 if(!VoiceChat.clearMemory())return failure("Conversation is busy")
@@ -226,10 +230,10 @@ class RaineTaskProvider : ContentProvider() {
                     if(context.instructions.isEmpty()) "." else "\n"+(if(context.operations.isNotEmpty()) StructuredTaskPlan.Plan(context.operations).describe() else StructuredTaskPlan.build(context.instructions).describe()))
                 Action.BEGIN -> {
                     if(!immediate && (context.stage!=Stage.PLANNING || context.instructions.isEmpty()))return acknowledge("No task instructions saved. Say perform this task first.")
-                    val plan=try { StructuredTaskPlan.build(if(immediate)listOf(command) else context.instructions) } catch(e:IllegalArgumentException){ return failure(e.message ?: "Invalid plan") }
+                    val plan=try { StructuredTaskPlan.build(if(immediate)requireNotNull(automaticPlan) else context.instructions) } catch(e:IllegalArgumentException){ return failure(e.message ?: "Invalid plan") }
                     text=plan.executionPrompt()
                     mode=VoiceIntentRouter.Mode.AUTOMATION
-                    VoiceTaskState.save(context.copy(instructions=if(immediate)listOf(command) else context.instructions,stage=Stage.EXECUTING,taskId=id,planningActive=false,result="",operations=plan.operations,queue=OperationQueue.initialize(plan.operations)))
+                    VoiceTaskState.save(context.copy(instructions=if(immediate)requireNotNull(automaticPlan) else context.instructions,stage=Stage.EXECUTING,taskId=id,planningActive=false,result="",operations=plan.operations,queue=OperationQueue.initialize(plan.operations)))
                 }
                 Action.CHAT -> { NaturalVoiceRouter.unsupportedReply(input)?.let{return acknowledge(it)}; mode=VoiceIntentRouter.Mode.CHAT }
             }
@@ -242,7 +246,7 @@ class RaineTaskProvider : ContentProvider() {
                         if(state=="cancelling") { if(next in terminal) { state="cancelled"; detail="Task cancelled" } }
                         else if(state !in setOf("pausing","paused") || next in terminal) { state=next; detail=message.take(8000) }
                         TaskJournal.update(id) { it.put("state",state).put("detail",detail) }
-                        if(mode==VoiceIntentRouter.Mode.AUTOMATION) VoiceTaskState.execution(id,state,detail)
+                        if(mode==VoiceIntentRouter.Mode.AUTOMATION) { VoiceTaskState.execution(id,state,detail); if(state in terminal)runCatching{ExecutionHistory.record(id,state,VoiceTaskState.get())} }
                     }
                 }
                 try {
@@ -370,7 +374,7 @@ class RaineTaskProvider : ContentProvider() {
                                     synchronized(lock) {
                                         if(taskId!=id||activeExecutionId!=executionId||state in terminal)return@synchronized
                                         val outcome=when(event){
-                                            is TaskEvent.Completed -> if(state=="cancelling") Status.CANCELLED else Status.COMPLETED
+                                            is TaskEvent.Completed -> if(state=="cancelling") Status.CANCELLED else Status.UNKNOWN
                                             is TaskEvent.Failed -> if(state=="cancelling") Status.CANCELLED else Status.FAILED
                                             TaskEvent.Cancelled -> Status.CANCELLED
                                             TaskEvent.Blocked -> Status.FAILED
@@ -385,7 +389,7 @@ class RaineTaskProvider : ContentProvider() {
                                             return@synchronized
                                         }
                                         val message=when(event){
-                                            is TaskEvent.Completed -> event.answer
+                                            is TaskEvent.Completed -> "UI agent reported completion; independent verification unavailable: "+event.answer
                                             is TaskEvent.Failed -> event.error
                                             TaskEvent.Blocked -> "Task blocked by Android"
                                             else -> "Operation cancelled"
@@ -395,7 +399,8 @@ class RaineTaskProvider : ContentProvider() {
                                         VoiceTaskState.save(latest.copy(queue=queue))
                                         TaskJournal.update(executionId){it.put("state",outcome.name.lowercase()).put("detail",message)}
                                         activeExecutionId=""
-                                        if(outcome!=Status.COMPLETED){update(if(outcome==Status.CANCELLED)"cancelled" else "failed",OperationQueue.summary(queue))}
+                                        if(outcome==Status.UNKNOWN){update("failed",OperationQueue.summary(queue));state="recovery_required";VoiceTaskState.execution(id,state,detail)}
+                                        else if(outcome!=Status.COMPLETED){update(if(outcome==Status.CANCELLED)"cancelled" else "failed",OperationQueue.summary(queue))}
                                         else if(queue.all{it.status==Status.COMPLETED})update("completed",OperationQueue.summary(queue))
                                         else {if(state=="pausing"){state="paused";detail="Queue paused between operations";persist()};handler.postDelayed(dispatch,100)}
                                     }

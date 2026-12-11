@@ -5,6 +5,7 @@ object GuardianDirectRoute {
     data class Request(val method:String,val argument:String?=null,val mutation:Boolean=false)
     fun resolve(instruction:String):Request? {
         val text=instruction.trim().lowercase(java.util.Locale.ROOT).trimEnd('.','?','!').replace(Regex("""\s+""")," ").removePrefix("please ")
+        Regex("""restart (?:the |my )?(discovery|audit|market) worker if (?:it(?:'s| is) )?offline""").matchEntire(text)?.let{return Request("restartIfOffline",it.groupValues[1],true)}
         val cap=when(text){
             "check battery","check my battery","check battery level","get battery level","what is my battery level","check battery percentage"->"device.battery"
             "check memory","check ram","check available memory","check phone memory"->"device.memory"
