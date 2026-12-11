@@ -18,6 +18,7 @@ import io.agents.pokeclaw.agent.VoiceTaskState
 import io.agents.pokeclaw.agent.RaineVocabulary
 import io.agents.pokeclaw.agent.NaturalVoiceRouter
 import io.agents.pokeclaw.agent.ExecutionPlanning
+import io.agents.pokeclaw.agent.ConditionalExecution
 import io.agents.pokeclaw.agent.ExecutionHistory
 import io.agents.pokeclaw.agent.ExecutionVerification
 import io.agents.pokeclaw.agent.VoiceMemory
@@ -373,12 +374,13 @@ class RaineTaskProvider : ContentProvider() {
                                 armTimeout()
                                 return@Runnable
                             }
+                            val branch=ConditionalExecution.parse(op.instruction)
                             val direct=GuardianDirectRoute.resolve(op.instruction)
-                            if(direct!=null){
+                            if(direct!=null||branch!=null){
                                 guardianInFlight=true
-                                update("running","Guardian: "+direct.method)
+                                update("running",if(branch!=null)"Evaluating verified condition" else "Guardian: "+direct?.method)
                                 guardianExecutor.submit {
-                                    val result=GuardianDirectClient.execute(direct)
+                                    val result=if(branch!=null)ConditionalExecution.execute(branch)else GuardianDirectClient.execute(requireNotNull(direct))
                                     handler.post {
                                         synchronized(lock){
                                             if(taskId!=id||activeExecutionId!=executionId)return@synchronized

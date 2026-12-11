@@ -8,7 +8,7 @@ object ExecutionPlanning {
             val resolved=NaturalVoiceRouter.resolve(op.instruction)
             if(resolved.clarification!=null)return null
             val command=resolved.command
-            if(RaineVocabulary.docs(command)==null&&GuardianDirectRoute.resolve(command)==null)return null
+            if(ConditionalExecution.parse(command)==null&&RaineVocabulary.docs(command)==null&&GuardianDirectRoute.resolve(command)==null)return null
             command
         }
         return commands.takeIf{it.isNotEmpty()}
