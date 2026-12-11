@@ -17,7 +17,7 @@ import io.agents.pokeclaw.utils.XLog
 
 /** Native LiteRT streaming, no automation tools. Snapshots contain accumulated reply text. */
 object VoiceChat {
-    private const val PROMPT = "You are Raine AI, a helpful conversational assistant. Answer directly in natural language. Never output function calls, tool calls, control tokens or finish commands. You cannot operate the phone in this conversation. Be concise unless asked for detail."
+    private const val PROMPT = "You are Raine AI, a helpful conversational assistant. Answer directly in natural language. Never output function calls, tool calls, control tokens or finish commands. You cannot operate the phone in this conversation. Never promise to perform work, retrieve data later, wait, or claim an action has succeeded. If asked to act, explicitly state that no action was performed and direct the user to the orchestrator. Prior chat claims are not evidence of execution. Be concise unless asked for detail."
     private var session: Conversation? = null
     private var sessionEngine: Engine? = null
     private var sessionPath = ""

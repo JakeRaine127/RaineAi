@@ -159,7 +159,9 @@ class RaineTaskProvider : ContentProvider() {
             }
             if (state in setOf("queued","running","pausing","paused","cancelling") || appViewModel.taskOrchestrator.externalEngineBusy()) return failure("Another AI task is running")
             val context=VoiceTaskState.get()
-            val decision=VoicePlanningCommands.decide(input,context.planningActive)
+            val originalDecision=VoicePlanningCommands.decide(input,context.planningActive)
+            val immediate=originalDecision.action==Action.CHAT && (RaineVocabulary.docs(input)!=null || GuardianDirectRoute.resolve(input)!=null)
+            val decision=if(immediate)VoicePlanningCommands.Decision(Action.BEGIN,input) else originalDecision
             fun acknowledge(message:String):Bundle {
                 taskId="raine_voice_"+UUID.randomUUID().toString()
                 mode=VoiceIntentRouter.Mode.CHAT
@@ -217,13 +219,13 @@ class RaineTaskProvider : ContentProvider() {
                 Action.STATUS -> return acknowledge("Task state: "+context.stage.name.lowercase().replace('_',' ')+
                     if(context.instructions.isEmpty()) "." else "\n"+(if(context.operations.isNotEmpty()) StructuredTaskPlan.Plan(context.operations).describe() else StructuredTaskPlan.build(context.instructions).describe()))
                 Action.BEGIN -> {
-                    if(context.stage!=Stage.PLANNING || context.instructions.isEmpty())return acknowledge("No task instructions saved. Say perform this task first.")
-                    val plan=try { StructuredTaskPlan.build(context.instructions) } catch(e:IllegalArgumentException){ return failure(e.message ?: "Invalid plan") }
+                    if(!immediate && (context.stage!=Stage.PLANNING || context.instructions.isEmpty()))return acknowledge("No task instructions saved. Say perform this task first.")
+                    val plan=try { StructuredTaskPlan.build(if(immediate)listOf(input) else context.instructions) } catch(e:IllegalArgumentException){ return failure(e.message ?: "Invalid plan") }
                     text=plan.executionPrompt()
                     mode=VoiceIntentRouter.Mode.AUTOMATION
-                    VoiceTaskState.save(context.copy(stage=Stage.EXECUTING,taskId=id,planningActive=false,result="",operations=plan.operations,queue=OperationQueue.initialize(plan.operations)))
+                    VoiceTaskState.save(context.copy(instructions=if(immediate)listOf(input) else context.instructions,stage=Stage.EXECUTING,taskId=id,planningActive=false,result="",operations=plan.operations,queue=OperationQueue.initialize(plan.operations)))
                 }
-                Action.CHAT -> mode=VoiceIntentRouter.Mode.CHAT
+                Action.CHAT -> { if(RaineVocabulary.actionLike(input))return acknowledge("No action has been performed. I could not match that request to a supported operation. Use an exact command or say perform this task to plan it."); mode=VoiceIntentRouter.Mode.CHAT }
             }
             taskId=id
             state="queued"; detail="Waiting for local model"

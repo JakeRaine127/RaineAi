@@ -18,5 +18,11 @@ class RaineVocabularyTest {
         assertEquals("projects.complete",RaineVocabulary.docs("Complete task Write report")?.action)
         assertNull(RaineVocabulary.docs("Send all outreach emails"))
     }
+    @Test fun naturalRequests(){
+        assertEquals("projects.list",RaineVocabulary.docs("Go ahead and list all my projects from rain projects")?.action)
+        assertEquals("Raine Docs",RaineVocabulary.normalize("raindox"))
+        assertEquals("Raine Docs",RaineVocabulary.normalize("rain dogs"))
+        assertTrue(RaineVocabulary.actionLike("Create a new document"))
+    }
     @Test fun routes(){assertEquals("list",RaineVocabulary.docs("List my Raine Docs")?.action);assertEquals("Notes",RaineVocabulary.docs("Read Notes in Raine Docs")?.query);assertNull(RaineVocabulary.docs("Delete Notes in Raine Docs"))}
 }
