@@ -32,6 +32,7 @@ import io.agents.pokeclaw.agent.VoicePlanningCommands
 import io.agents.pokeclaw.agent.VoiceTaskState.Stage
 import io.agents.pokeclaw.agent.VoicePlanningCommands.Action
 import io.agents.pokeclaw.agent.llm.VoiceChat
+import io.agents.pokeclaw.agent.llm.ModelTaskPlanner
 import java.util.concurrent.Executors
 import io.agents.pokeclaw.service.RaineExecutionService
 
@@ -190,6 +191,28 @@ class RaineTaskProvider : ContentProvider() {
             if(input.trim().trimEnd('.','!','?').equals("clear conversation memory",true)) {
                 if(!VoiceChat.clearMemory())return failure("Conversation is busy")
                 return acknowledge("Conversation memory cleared. Saved task context is unchanged.")
+            }
+            val semanticRequest=Regex("""^(?:plan|make a plan for|generate a task plan for)\s*:\s*(.+)$""",RegexOption.IGNORE_CASE).matchEntire(rawInput)?.groupValues?.get(1)
+            if(semanticRequest!=null&&!resumeSaved){
+                val draftId="raine_plan_"+UUID.randomUUID().toString()
+                taskId=draftId;mode=VoiceIntentRouter.Mode.CHAT;state="queued";detail="Generating a proposed plan; no actions will run"
+                Handler(Looper.getMainLooper()).post {
+                    appViewModel.onBeforeTask?.invoke()
+                    val config=appViewModel.getAgentConfig()
+                    chatExecutor.submit{
+                        val generated=runCatching{ModelTaskPlanner.generate(config,semanticRequest)}
+                        synchronized(lock){
+                            if(taskId==draftId){
+                                generated.fold(onSuccess={commands->
+                                    val plan=StructuredTaskPlan.build(commands)
+                                    VoiceTaskState.save(VoiceTaskState.Context(Stage.PLANNING,commands,planningActive=true,operations=plan.operations))
+                                    state="completed";detail="Proposed plan; no actions performed. Review every step before saying begin task.\n"+plan.describe()
+                                },onFailure={state="failed";detail="Could not produce a supported plan. No action performed: "+it.message})
+                            }
+                        }
+                    }
+                }
+                return snapshot()
             }
             var text=decision.text
             val id=if(resumeSaved)context.taskId else "raine_voice_"+UUID.randomUUID().toString()
