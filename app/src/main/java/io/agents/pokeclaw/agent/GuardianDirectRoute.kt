@@ -19,6 +19,7 @@ object GuardianDirectRoute {
         Regex("""(?:check|wait for) (?:the )?(discovery|audit|market) worker until (?:it(?:'s| is) )?online""").matchEntire(text)?.let{return Request("waitUntilOnline",it.groupValues[1])}
         Regex("""restart (?:the )?(discovery|audit|market) worker unless (?:it(?:'s| is) )?online""").matchEntire(text)?.let{return Request("restartIfOffline",it.groupValues[1],true)}
         if(text in setOf("check termux capabilities","list termux commands"))return Request("getTermuxCapabilities")
+        Regex("""run approved (?:termux )?script ([a-z][a-z0-9-]{0,47})""").matchEntire(text)?.let{return Request("runTermuxJob","script-"+it.groupValues[1],true)}
         val termux=when(text){
             "check termux","test termux","test termux connection"->"probe"
             "check termux uptime","run termux uptime"->"uptime"

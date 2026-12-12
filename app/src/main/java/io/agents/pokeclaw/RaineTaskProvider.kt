@@ -403,7 +403,7 @@ class RaineTaskProvider : ContentProvider() {
                                 guardianInFlight=true
                                 update("running",if(branch!=null)"Evaluating verified condition" else "Guardian: "+direct?.method)
                                 guardianExecutor.submit {
-                                    val result=if(branch!=null)ConditionalExecution.execute(branch)else GuardianDirectClient.execute(requireNotNull(direct))
+                                    val result=if(branch!=null)ConditionalExecution.execute(branch)else GuardianDirectClient.execute(requireNotNull(direct),{message->handler.post{synchronized(lock){if(taskId==id&&activeExecutionId==executionId&&state=="running")detail=message.take(4000)}}},{synchronized(lock){taskId!=id||state=="cancelling"}})
                                     handler.post {
                                         synchronized(lock){
                                             if(taskId!=id||activeExecutionId!=executionId)return@synchronized

@@ -27,7 +27,7 @@ object GuardianDirectClient {
             }
         }
     }
-    private fun termux(req:GuardianDirectRoute.Request):Result{
+    private fun termux(req:GuardianDirectRoute.Request,progress:(String)->Unit,cancel:()->Boolean):Result{
         val id=java.util.UUID.randomUUID().toString()
         val resolver=ClawApplication.instance.contentResolver
         fun call(method:String,arg:String?,args:String="{}"):JSONObject{
@@ -41,23 +41,34 @@ object GuardianDirectClient {
         return try{
             val capabilities=call("getTermuxCapabilities",null)
             if(!capabilities.optBoolean("enabled")||!capabilities.optBoolean("permission"))return Result(OperationQueue.Status.FAILED,"Enable AI diagnostic Termux jobs and grant Termux permission in Guardian")
+            val runner=capabilities.optJSONObject("runner")
+            if(runner==null)return Result(OperationQueue.Status.FAILED,"Upgrade the Termux Guardian supervisor to enable live jobs")
+            if(req.argument.orEmpty().startsWith("script-")){
+                val names=runner.optJSONArray("scripts")?:return Result(OperationQueue.Status.FAILED,"No approved scripts")
+                if((0 until names.length()).none{names.optString(it)==req.argument.orEmpty().removePrefix("script-")})return Result(OperationQueue.Status.FAILED,"Script not registered in Termux")
+            }
+            if(cancel())return Result(OperationQueue.Status.CANCELLED,"Cancelled before dispatch")
             dispatched=true
-            var row=call("startTermuxJob",req.argument,JSONObject().put("id",id).toString())
-            val deadline=android.os.SystemClock.elapsedRealtime()+48000L
+            var row=call("startLiveTermuxJob",id,JSONObject().put("command",req.argument).toString())
+            val deadline=android.os.SystemClock.elapsedRealtime()+70000L
+            var cancellationSent=false
             while(row.optString("state")=="running"&&android.os.SystemClock.elapsedRealtime()<deadline){
-                Thread.sleep(750)
-                row=call("getTermuxJob",id)
+                progress("Termux · "+req.argument+"\n"+row.optString("stdout").takeLast(2800)+"\n"+row.optString("stderr").takeLast(800))
+                if(cancel()&&!cancellationSent){row=call("cancelLiveTermuxJob",id);cancellationSent=true}
+                Thread.sleep(500)
+                row=call("getLiveTermuxJob",id)
             }
             val status=when(row.optString("state")){
-                "completed"->if(row.optInt("exitCode",-1)==0&&row.optInt("termuxError",-1)==0)OperationQueue.Status.COMPLETED else OperationQueue.Status.UNKNOWN
-                "failed"->OperationQueue.Status.FAILED
+                "completed"->if(row.optInt("exitCode",-1)==0)OperationQueue.Status.COMPLETED else OperationQueue.Status.UNKNOWN
+                "failed","timed_out"->OperationQueue.Status.FAILED
+                "cancelled"->OperationQueue.Status.CANCELLED
                 else->OperationQueue.Status.UNKNOWN
             }
-            Result(status,"Termux job "+id+": "+row.toString())
+            Result(status,"Termux job "+id+" · "+row.optString("state")+" · exit "+row.optString("exitCode","unknown")+"\n"+row.optString("stdout").takeLast(2600)+"\n"+row.optString("stderr").takeLast(800)+(if(row.optBoolean("truncated"))"\nOutput truncated" else ""))
         }catch(e:Exception){Result(if(dispatched)OperationQueue.Status.UNKNOWN else OperationQueue.Status.FAILED,"Termux job "+id+": "+e.message)}
     }
-    fun execute(req:GuardianDirectRoute.Request):Result {
-        if(req.method=="runTermuxJob")return termux(req)
+    fun execute(req:GuardianDirectRoute.Request,progress:(String)->Unit={},cancel:()->Boolean={false}):Result {
+        if(req.method=="runTermuxJob")return termux(req,progress,cancel)
         if(req.method=="waitUntilOnline"){
             val deadline=android.os.SystemClock.elapsedRealtime()+30000L
             do{
