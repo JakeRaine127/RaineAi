@@ -14,7 +14,7 @@ object StructuredTaskPlan {
     private val conditional=Regex("""\b(?:if|unless|otherwise|when|until|provided that|only if|in case)\b""",RegexOption.IGNORE_CASE)
     private fun split(text:String):List<String> {
         // Keep conditional compound statements intact rather than risk removing their scope.
-        if(WorkspaceRoute.resolve(text)!=null||AppNavigationRoute.resolve(text)!=null)return listOf(text.trim())
+        if(WorkspaceRoute.resolve(text)!=null||AppNavigationRoute.resolve(text)!=null||NotificationRoute.resolve(text)!=null)return listOf(text.trim())
         if(conditional.containsMatchIn(text))return listOf(text.trim())
         val parts=mutableListOf<String>()
         var start=0

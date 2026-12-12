@@ -6,6 +6,7 @@ object GuardianDirectRoute {
     fun resolve(instruction:String):Request? {
         WorkspaceRoute.resolve(instruction)?.let{return it}
         AppNavigationRoute.resolve(instruction)?.let{return it}
+        NotificationRoute.resolve(instruction)?.let{return it}
         val text=instruction.trim().lowercase(java.util.Locale.ROOT).trimEnd('.','?','!').replace(Regex("""\s+""")," ").removePrefix("please ")
         Regex("""restart (?:the |my )?(discovery|audit|market) worker if (?:it(?:'s| is) )?offline""").matchEntire(text)?.let{return Request("restartIfOffline",it.groupValues[1],true)}
         fun setting(id:String,args:org.json.JSONObject)=Request("executeCapability",id,true,args.toString())

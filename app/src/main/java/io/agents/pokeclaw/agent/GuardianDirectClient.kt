@@ -68,6 +68,14 @@ object GuardianDirectClient {
         }catch(e:Exception){Result(if(dispatched)OperationQueue.Status.UNKNOWN else OperationQueue.Status.FAILED,"Termux job "+id+": "+e.message)}
     }
     fun execute(req:GuardianDirectRoute.Request,progress:(String)->Unit={},cancel:()->Boolean={false}):Result {
+        if(req.method=="localNotification"){
+            if(cancel())return Result(OperationQueue.Status.CANCELLED,"Cancelled before notification operation")
+            return try{
+                val data=io.agents.pokeclaw.service.RaineNotifications.execute(ClawApplication.instance,req.argument.orEmpty(),JSONObject(req.args))
+                val verified=!req.mutation||data.optBoolean("verified")
+                Result(if(verified)OperationQueue.Status.COMPLETED else OperationQueue.Status.UNKNOWN,"Notification result: "+data.toString())
+            }catch(e:Exception){Result(if(req.mutation)OperationQueue.Status.UNKNOWN else OperationQueue.Status.FAILED,"Notification operation failed or unverified: "+e.message)}
+        }
         if(req.method=="runTermuxJob")return termux(req,progress,cancel)
         if(req.method=="waitUntilOnline"){
             val deadline=android.os.SystemClock.elapsedRealtime()+30000L
