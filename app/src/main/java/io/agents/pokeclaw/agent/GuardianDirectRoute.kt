@@ -35,6 +35,7 @@ object GuardianDirectRoute {
             else->null
         }
         if(termux!=null)return Request("runTermuxJob",termux)
+        if(text in setOf("check native integration health","check raine native health","list native capabilities"))return Request("nativeEcosystemHealth")
         val cap=when(text){
             "check battery","check my battery","check battery level","get battery level","what is my battery level","check battery percentage"->"device.battery"
             "check memory","check ram","check available memory","check phone memory"->"device.memory"

@@ -8,7 +8,7 @@ object ExecutionPlanning {
             val resolved=NaturalVoiceRouter.resolve(op.instruction)
             if(resolved.clarification!=null)return null
             val command=resolved.command
-            if(ConditionalExecution.parse(command)==null&&RaineVocabulary.docs(command)==null&&GuardianDirectRoute.resolve(command)==null)return null
+            if(ConditionalExecution.parseApp(command)==null&&ConditionalExecution.parse(command)==null&&RaineVocabulary.docs(command)==null&&GuardianDirectRoute.resolve(command)==null)return null
             command
         }
         return commands.takeIf{it.isNotEmpty()}
@@ -23,6 +23,6 @@ object ExecutionPlanning {
         require(commands.size in 2..4 && commands.all{GuardianDirectRoute.resolve(it)?.mutation==false})
         return StructuredTaskPlan.Plan(commands.mapIndexed{i,command->StructuredTaskPlan.Operation("op-"+(i+1),command,i,emptyList())})
     }
-    fun readOnly(action:String):Boolean = action in setOf("list","search","read","projects.list","projects.today","projects.tasks","projects.search","outreach.status","outreach.prospects","outreach.search","outreach.replies","market.status","market.signals","market.portfolios","market.positions")
+    fun readOnly(action:String):Boolean = action in setOf("ecosystem.catalog","ecosystem.health","list","search","read","projects.list","projects.today","projects.tasks","projects.search","outreach.status","outreach.prospects","outreach.search","outreach.replies","market.status","market.signals","market.portfolios","market.positions")
     fun retryable(message:String):Boolean = Regex("""timeout|timed out|temporar|unavailable|connection|stale|did not respond|no response""",RegexOption.IGNORE_CASE).containsMatchIn(message)
 }

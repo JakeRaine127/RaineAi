@@ -50,6 +50,10 @@ object RaineVocabulary {
     fun actionLike(text:String):Boolean = Regex("""\b(?:create|make|delete|edit|list|retrieve|fetch|show|check|open|restart|start|stop|send|complete|reopen|analyse|analyze|read|search|find)\b""",RegexOption.IGNORE_CASE).containsMatchIn(text) && Regex("""\b(?:Raine|Termux|document|documents|projects|tasks|worker|workers|portfolio|portfolios|battery|storage)\b""",RegexOption.IGNORE_CASE).containsMatchIn(text)
     data class DocsRequest(val action:String,val query:String="")
     fun docs(text:String):DocsRequest? {
+        when(text.trim().trimEnd('.','?','!').lowercase()){
+            "list ecosystem capabilities","list raine integrations","check launcher capabilities"->return DocsRequest("ecosystem.catalog")
+            "check ecosystem health","check raine integrations","check launcher health"->return DocsRequest("ecosystem.health")
+        }
         val s=normalize(text).trim().replace(Regex("""^(?:(?:okay|ok|yeah|right|please|go ahead and|can you|could you|would you)\s+)+""",RegexOption.IGNORE_CASE),"").trimEnd('.','?','!')
         fun write(action:String,vararg fields:Pair<String,Any>):DocsRequest = DocsRequest(action,org.json.JSONObject().apply{fields.forEach{(k,v)->put(k,v)}}.toString())
         fun match(pattern:String)=Regex(pattern,RegexOption.IGNORE_CASE).matchEntire(s)

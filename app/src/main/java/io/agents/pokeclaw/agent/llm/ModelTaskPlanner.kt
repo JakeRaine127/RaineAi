@@ -17,7 +17,7 @@ object ModelTaskPlanner {
         return (0 until array.length()).map{i->
             val command=array.get(i) as? String?:throw IllegalArgumentException("Expected command string")
             require(command.length in 1..1000){"Invalid command length"}
-            require(ConditionalExecution.parse(command)!=null||GuardianDirectRoute.resolve(command)!=null||RaineVocabulary.docs(command)!=null){"Unsupported operation: "+command.take(100)}
+            require(ConditionalExecution.parseApp(command)!=null||ConditionalExecution.parse(command)!=null||GuardianDirectRoute.resolve(command)!=null||RaineVocabulary.docs(command)!=null){"Unsupported operation: "+command.take(100)}
             require(StructuredTaskPlan.build(listOf(command)).operations.size==1){"Compound command must be split"}
             command
         }

@@ -360,7 +360,8 @@ class RaineTaskProvider : ContentProvider() {
                             // Journal the actual child execution ID so in-flight device actions are tracked.
                             TaskJournal.write(JSONObject().put("id",executionId).put("parentId",id).put("prompt",op.instruction).put("mode","AUTOMATION").put("state","running").put("createdAt",System.currentTimeMillis()))
                             update("running","Running "+op.id+": "+op.instruction)
-                            val docs=RaineVocabulary.docs(op.instruction)
+                            val appBranch=ConditionalExecution.parseApp(op.instruction)
+                            val docs=RaineVocabulary.docs(appBranch?.read?:op.instruction)
                             if(docs!=null){
                                 var attempt=0
                                 fun requestId()=executionId+"_r"+attempt
@@ -383,7 +384,34 @@ class RaineTaskProvider : ContentProvider() {
                                                 armTimeout()
                                                 return@synchronized
                                             }
-                                            val status=ExecutionVerification.status(docs.action,ok,result)
+                                            if(appBranch!=null&&ok&&!cancelling){
+                                                val data=runCatching{JSONObject(result)}.getOrNull()
+                                                val condition=data?.let{ConditionalExecution.evaluate(it,appBranch)}
+                                                val selected=if(condition==true)appBranch.yes else if(condition==false)appBranch.no else ""
+                                                if(condition!=null&&selected.isNotBlank()){
+                                                    guardianInFlight=true
+                                                    update("running","Condition "+condition+"; executing "+selected)
+                                                    guardianExecutor.submit{
+                                                        val outcome=GuardianDirectClient.execute(requireNotNull(GuardianDirectRoute.resolve(selected)),{message->handler.post{synchronized(lock){if(taskId==id&&activeExecutionId==executionId&&state=="running")detail=message.take(4000)}}},{synchronized(lock){taskId!=id||state=="cancelling"}})
+                                                        handler.post{synchronized(lock){
+                                                            if(taskId!=id||activeExecutionId!=executionId)return@synchronized
+                                                            val fresh=VoiceTaskState.get()
+                                                            var next=OperationQueue.finish(fresh.queue,op.id,outcome.status,"Condition "+condition+": "+outcome.message)
+                                                            if(state=="cancelling")next=OperationQueue.stop(next)
+                                                            VoiceTaskState.save(fresh.copy(queue=next))
+                                                            TaskJournal.update(executionId){it.put("state",outcome.status.name.lowercase()).put("detail",outcome.message.take(4000))}
+                                                            guardianInFlight=false;activeExecutionId=""
+                                                            if(outcome.status==Status.UNKNOWN)update("recovery_required",OperationQueue.summary(next))
+                                                            else if(state=="cancelling"||outcome.status==Status.CANCELLED)update("cancelled",OperationQueue.summary(next))
+                                                            else if(outcome.status!=Status.COMPLETED)update("failed",OperationQueue.summary(next))
+                                                            else if(next.all{it.status==Status.COMPLETED})update("completed",OperationQueue.summary(next))
+                                                            else {if(state=="pausing"){state="paused";persist()};handler.postDelayed(dispatch,100)}
+                                                        }}
+                                                    }
+                                                    return@synchronized
+                                                }
+                                            }
+                                            val status=if(appBranch!=null&&ok&&ConditionalExecution.evaluate(runCatching{JSONObject(result)}.getOrDefault(JSONObject()),appBranch)==null)Status.FAILED else ExecutionVerification.status(docs.action,ok,result)
                                             var queue=OperationQueue.finish(latest.queue,op.id,status,result)
                                             if(cancelling)queue=OperationQueue.stop(queue)
                                             VoiceTaskState.save(latest.copy(queue=queue))

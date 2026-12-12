@@ -68,6 +68,21 @@ object GuardianDirectClient {
         }catch(e:Exception){Result(if(dispatched)OperationQueue.Status.UNKNOWN else OperationQueue.Status.FAILED,"Termux job "+id+": "+e.message)}
     }
     fun execute(req:GuardianDirectRoute.Request,progress:(String)->Unit={},cancel:()->Boolean={false}):Result {
+        if(req.method=="nativeEcosystemHealth"){
+            val c=ClawApplication.instance
+            val result=JSONObject().put("observedAt",System.currentTimeMillis()).put("apiVersion",1)
+            fun call(method:String):JSONObject{
+                val reply=c.contentResolver.call(uri,method,null,null)?:throw IllegalStateException("Guardian unavailable")
+                check(reply.getBoolean("ok")&&reply.getInt("apiVersion")==1){"Guardian API unavailable or incompatible"}
+                return JSONObject(reply.getString("json").orEmpty())
+            }
+            result.put("guardian",runCatching{JSONObject().put("ready",true).put("catalog",call("getCapabilities"))}.getOrElse{JSONObject().put("ready",false).put("reason",it.message)})
+            result.put("workers",runCatching{JSONObject().put("ready",true).put("snapshot",call("getLiveWorkers"))}.getOrElse{JSONObject().put("ready",false).put("reason",it.message)})
+            result.put("termux",runCatching{val t=call("getTermuxCapabilities");t.put("ready",t.optBoolean("enabled")&&t.optBoolean("permission")&&t.optJSONObject("runner")!=null)}.getOrElse{JSONObject().put("ready",false).put("reason",it.message)})
+            result.put("notifications",io.agents.pokeclaw.service.RaineNotifications.capabilities(c))
+            result.put("ai",JSONObject().put("ready",true).put("version",io.agents.pokeclaw.BuildConfig.VERSION_NAME))
+            return Result(OperationQueue.Status.COMPLETED,"Native integration results: "+result.toString())
+        }
         if(req.method=="localNotification"){
             if(cancel())return Result(OperationQueue.Status.CANCELLED,"Cancelled before notification operation")
             return try{

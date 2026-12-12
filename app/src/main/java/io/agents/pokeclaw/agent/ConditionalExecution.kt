@@ -6,12 +6,20 @@ import org.json.JSONObject
 object ConditionalExecution {
     data class Branch(val read:String,val field:String,val operator:String,val value:String,val yes:String,val no:String)
     private val pattern=Regex("""^if \{(.+?)\} ([a-zA-Z][a-zA-Z0-9_.]*) (==|!=|>=|<=|>|<) ("[^"]*"|true|false|-?[0-9]+(?:\.[0-9]+)?) then \{(.+?)\}(?: else \{(.+?)\})?$""",RegexOption.IGNORE_CASE)
-    fun parse(text:String):Branch?{
+    fun parse(text:String):Branch? = parseInternal(text,false)
+    fun parseApp(text:String):Branch? = parseInternal(text,true)
+    private fun parseInternal(text:String,app:Boolean):Branch?{
         val m=pattern.matchEntire(text.trim())?:return null
         val b=Branch(m.groupValues[1],m.groupValues[2],m.groupValues[3],m.groupValues[4],m.groupValues[5],m.groupValues[6])
-        val read=GuardianDirectRoute.resolve(b.read)?:return null
-        if(read.mutation||read.method!="executeCapability"||read.argument?.endsWith(".set")==true)return null
-        if(listOf(b.yes,b.no).filter{it.isNotBlank()}.any{GuardianDirectRoute.resolve(it)==null})return null
+        if(app){
+            val read=RaineVocabulary.docs(b.read)?:return null
+            if(!ExecutionPlanning.readOnly(read.action))return null
+            if(listOf(b.yes,b.no).filter{it.isNotBlank()}.any{GuardianDirectRoute.resolve(it)==null})return null
+        }else{
+            val read=GuardianDirectRoute.resolve(b.read)?:return null
+            if(read.mutation||read.method!="executeCapability"||read.argument?.endsWith(".set")==true)return null
+            if(listOf(b.yes,b.no).filter{it.isNotBlank()}.any{GuardianDirectRoute.resolve(it)==null})return null
+        }
         return b
     }
     fun evaluate(data:JSONObject,b:Branch):Boolean?{
