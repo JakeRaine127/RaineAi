@@ -203,6 +203,21 @@ class SettingsActivity : BaseActivity() {
             setTrailingText(if (io.agents.pokeclaw.service.ClawNotificationListener.isConnected()) "Connected" else "Disabled")
         }
 
+        permissionsGroup.addMenuItem(
+            leadingIcon = R.drawable.ic_notification,
+            title = "AI notification controls",
+            onClick = {
+                val p=io.agents.pokeclaw.service.RaineNotifications.prefs(this)
+                val keys=arrayOf("read","dismiss","task_alerts")
+                val options=BooleanArray(3){i->p.getBoolean(keys[i],i==2)}
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("AI notification controls")
+                    .setMultiChoiceItems(arrayOf("Read active notification content","Allow confirmed app-specific dismissal","Task completion alerts"),options){_,i,checked->options[i]=checked}
+                    .setPositiveButton("Save"){_,_->p.edit().apply{keys.forEachIndexed{i,key->putBoolean(key,options[i])}}.apply()}
+                    .setNegativeButton("Cancel",null).show()
+            },
+            showDivider = true
+        )
         permOverlay = permissionsGroup.addMenuItem(
             leadingIcon = R.drawable.ic_window,
             title = getString(R.string.home_card_system_window_title),

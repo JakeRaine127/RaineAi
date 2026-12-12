@@ -29,7 +29,7 @@ import java.util.HashSet;
 public class ClawNotificationListener extends NotificationListenerService {
 
     private static final String TAG = "ClawNotifListener";
-    private static ClawNotificationListener instance;
+    private static volatile ClawNotificationListener instance;
 
     private static final Set<String> MESSAGING_APPS = new HashSet<>();
     static {
@@ -75,7 +75,7 @@ public class ClawNotificationListener extends NotificationListenerService {
 
         if (title.isEmpty() || text.isEmpty()) return;
 
-        XLog.d(TAG, "Notification from " + pkg + ": title='" + title + "' text='" + text + "'");
+        XLog.d(TAG, "Messaging notification received from " + pkg);
 
         // Route to AutoReplyManager
         AutoReplyManager.getInstance().onNotificationReceived(pkg, title, text);
@@ -105,6 +105,19 @@ public class ClawNotificationListener extends NotificationListenerService {
         } catch (Exception e) {
             XLog.w(TAG, "Failed to dismiss notifications", e);
         }
+    }
+
+    public static StatusBarNotification[] snapshotActive() {
+        ClawNotificationListener listener = instance;
+        if (listener == null) throw new IllegalStateException("Notification access not connected");
+        StatusBarNotification[] active = listener.getActiveNotifications();
+        if (active == null) throw new IllegalStateException("Notification snapshot unavailable");
+        return active;
+    }
+    public static void dismissKey(String key) {
+        ClawNotificationListener listener = instance;
+        if (listener == null) throw new IllegalStateException("Notification access not connected");
+        listener.cancelNotification(key);
     }
 
     public static boolean isConnected() {
