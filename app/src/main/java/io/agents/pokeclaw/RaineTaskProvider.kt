@@ -26,6 +26,7 @@ import io.agents.pokeclaw.agent.TaskPlanEditor
 import io.agents.pokeclaw.agent.StructuredTaskPlan
 import io.agents.pokeclaw.agent.OperationQueue
 import io.agents.pokeclaw.agent.GuardianDirectRoute
+import io.agents.pokeclaw.agent.WorkspaceRoute
 import io.agents.pokeclaw.agent.GuardianDirectClient
 import io.agents.pokeclaw.agent.OperationQueue.Status
 import io.agents.pokeclaw.agent.VoicePlanningCommands
@@ -173,10 +174,10 @@ class RaineTaskProvider : ContentProvider() {
             val context=VoiceTaskState.get()
             val originalDecision=VoicePlanningCommands.decide(input,context.planningActive)
             val previous=if(context.stage==Stage.COMPLETED)context.operations.filter{op->context.queue.any{it.operationId==op.id&&it.status==Status.COMPLETED}}.map{it.instruction}else emptyList()
-            val resolved=if(originalDecision.action==Action.CHAT)NaturalVoiceRouter.resolve(input,previous)else NaturalVoiceRouter.Resolution(input)
+            val resolved=if(originalDecision.action==Action.CHAT&&WorkspaceRoute.resolve(rawInput)!=null)NaturalVoiceRouter.Resolution(rawInput)else if(originalDecision.action==Action.CHAT)NaturalVoiceRouter.resolve(input,previous)else NaturalVoiceRouter.Resolution(input)
             val command=resolved.command
             val parallel=if(originalDecision.action==Action.CHAT && resolved.clarification==null)ExecutionPlanning.parallelReads(command)else null
-            val automaticPlan=if(originalDecision.action==Action.CHAT && resolved.clarification==null)parallel?:ExecutionPlanning.directPlan(command)else null
+            val automaticPlan=if(originalDecision.action==Action.CHAT && resolved.clarification==null)if(WorkspaceRoute.resolve(command)!=null)listOf(command)else parallel?:ExecutionPlanning.directPlan(command)else null
             val immediate=automaticPlan!=null
             val decision=if(resumeSaved||immediate)VoicePlanningCommands.Decision(Action.BEGIN,command) else originalDecision
             fun acknowledge(message:String):Bundle {
