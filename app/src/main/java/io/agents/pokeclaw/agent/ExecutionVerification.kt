@@ -3,7 +3,7 @@ import org.json.JSONObject
 
 /** Bridge acknowledgements are not evidence of mutation success. */
 object ExecutionVerification {
-    fun requiresProof(action:String)=action.startsWith("projects.write.")||action in setOf("projects.complete","projects.reopen","docs.create","docs.replace","docs.append","docs.rename","docs.delete","docs.attach","docs.detach","docs.format")
+    fun requiresProof(action:String)=action.startsWith("projects.write.")||action in setOf("music.play","music.pause","music.next","music.previous","music.shuffle","rota.open","royal.open","freetobook.open","projects.complete","projects.reopen","docs.create","docs.replace","docs.append","docs.rename","docs.delete","docs.attach","docs.detach","docs.format")
     fun status(action:String,ok:Boolean,result:String):OperationQueue.Status {
         if(requiresProof(action)){
             val verified=runCatching{JSONObject(result).optBoolean("verified",false)}.getOrDefault(false)

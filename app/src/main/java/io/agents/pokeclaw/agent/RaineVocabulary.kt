@@ -9,16 +9,16 @@ object RaineVocabulary {
         App("Raine Guardian","guardian|guard ian","Native device monitoring and worker supervision, recovery, logs, battery, RAM, storage, network, display and audio capabilities","Worker status/start/stop/restart/logs and supported device reads"),
         App("Raine Docs","docs|docks|dox|dogs|documents","Local IndexedDB document editor in Raine Projects; create, edit, attach to projects, export HTML, delete with confirmation","List, search, read, open, create, replace, append, rename, attach, detach, format and export; delete with explicit confirmation"),
         App("Raine Projects","projects|project","Project and task management, deadlines, completion, schedules and deployment links","List, search, create, rename, notes, deadlines, priorities, complete/reopen tasks; delete empty projects or leaf tasks with explicit confirmation"),
-        App("Raine Rota","rota|rotor|rotas","Royal Hotel shift PDF history, current week, hours and projected take-home payroll","No dedicated data bridge yet"),
+        App("Raine Rota","rota|rotor|rotas","Royal Hotel shift PDF history, current week, hours and projected take-home payroll","Read latest rota attachments, cached upcoming shifts and recorded payments; open Rota"),
         App("Raine Trading","trading|market","Market worker, historical calibration, strategy portfolios, open and closed simulated positions, P/L and diagnostics; paper trading only","Worker lifecycle via Guardian; market scan status, signals, portfolio balances and positions via Launcher"),
         App("Raine Outreach","outreach|out reach|cold reach","Company discovery and CSV imports, qualification, website audits, email audit, cold email review, replies and do-not-contact management","Worker lifecycle via Guardian; import/audit counts, prospects, title search and reply metadata via Launcher"),
         App("Raine Industry","industry|industries","Web development business site, services, projects and contact enquiries","No dedicated data bridge yet"),
         App("Raine Workers","workers|worker","Discovery finds companies; Audit analyses websites and discovers/validates emails; Market collects market data and runs simulated strategies in Termux","Guardian worker lifecycle, logs and opt-in Termux diagnostic commands: uptime, disk, process list, memory and installed runtime versions"),
         App("Raine Today","today|today tasks","Today's scheduled project tasks, completion and adding tasks","No dedicated data bridge yet"),
-        App("Raine Music","music","Launcher music playback controls","No dedicated data bridge yet"),
-        App("Raine Vercel","vercel","Deployment status widget","No dedicated data bridge yet"),
-        App("Royal CMS","", "Hotel admin tools for housekeeping, cash-up, bottle-up, checklists, parking, reviews and newsletters","No dedicated data bridge yet"),
-        App("Freetobook","","Hotel reservations and room management interface","No dedicated data bridge yet")
+        App("Raine Music","music","Launcher music playback controls","Read playback state; play, pause, next, previous and toggle shuffle through Launcher"),
+        App("Raine Vercel","vercel","Deployment status widget","Read deployment status through Launcher"),
+        App("Royal CMS","", "Hotel admin tools for housekeeping, cash-up, bottle-up, checklists, parking, reviews and newsletters","Open admin interface and inspect Launcher frame connection; no authenticated CMS data access"),
+        App("Freetobook","","Hotel reservations and room management interface","Open booking interface; no reservation data access")
     )
     val KNOWLEDGE = "Raine is the user's software ecosystem. Termux is the Android terminal running Discovery, Audit and Market workers. Termux is not turmeric. Ordinary chat has no device tools. Explicit task mode can use registered direct integrations; other features require UI access or a future integration. Never claim data was retrieved or an action completed without evidence.\n"+apps.joinToString("\n"){it.name+": "+it.purpose+". Direct: "+it.direct+"."}
     private val technical=Regex("""\b(?:worker|workers|terminal|script|command|commands|shell|bash|supervisor|guardian|restart|termux|launch|open|run|install)\b""",RegexOption.IGNORE_CASE)
@@ -79,6 +79,20 @@ object RaineVocabulary {
         Regex("""(read|open) (?:the )?Raine Docs document (.+)""",RegexOption.IGNORE_CASE).matchEntire(s)?.let{return DocsRequest(it.groupValues[1].lowercase(),it.groupValues[2].trim().trim('"'))}
         val x=s.replace(Regex("""\bRaine Market\b""",RegexOption.IGNORE_CASE),"Raine Trading")
         val commands=mapOf(
+            "rota.latest" to """(?:list|show|check|get|retrieve) (?:my )?(?:latest rotas?|rota history|recent rotas?|Raine Rota history)""",
+            "rota.shifts" to """(?:(?:list|show|check|get|retrieve) (?:my )?(?:upcoming shifts|next shifts|rota shifts|Raine Rota shifts)|when (?:am i|do i) (?:working|work) next)""",
+            "rota.payments" to """(?:list|show|check|get|retrieve|give me) (?:my )?(?:historical payments|rota payments|rota payment history|payroll history|Raine Rota payments|rota historical payments)""",
+            "rota.open" to """(?:open|launch) (?:my )?(?:Raine )?Rota""",
+            "music.status" to """(?:(?:check|show|get) (?:my )?(?:Raine Music|music)(?: status)?|(?:what(?:'s| is) (?:currently )?playing|what song is playing|(?:show|check) (?:the )?current (?:song|track)))""",
+            "music.play" to """(?:play|resume) (?:my )?(?:Raine )?music""",
+            "music.pause" to """pause (?:my )?(?:Raine )?music""",
+            "music.next" to """(?:next (?:song|track)|skip (?:the )?(?:song|track)|skip to next (?:song|track))""",
+            "music.previous" to """(?:previous (?:song|track)|skip (?:back|to previous (?:song|track)))""",
+            "music.shuffle" to """(?:toggle shuffle|shuffle (?:my )?(?:Raine )?music)""",
+            "vercel.status" to """(?:list|show|check|get|refresh) (?:my )?(?:Raine )?Vercel(?: deployment(?:s| status)?| status)?""",
+            "royal.open" to """(?:open|launch) (?:the )?Royal CMS""",
+            "royal.status" to """(?:check|show|get) (?:the )?Royal CMS (?:status|connection)""",
+            "freetobook.open" to """(?:open|launch) (?:the )?Freetobook""",
             "projects.list" to """(?:list|show|check) (?:all )?(?:my )?(?:Raine Projects|projects)(?: from Raine Projects)?""",
             "projects.today" to """(?:list|show|check) (?:my )?(?:today's tasks|today’s tasks|tasks for today|today tasks)""",
             "outreach.status" to """(?:check|show|get|review) (?:my )?Raine Outreach(?: status| progress| statistics)?""",
